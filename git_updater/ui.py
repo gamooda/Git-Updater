@@ -1,8 +1,11 @@
-import os
+import json
+import subprocess
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QDesktopServices
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -18,7 +21,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QProgressBar,
-    QStyle,
+    QScrollArea,
+    QSizeGrip,
     QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
@@ -28,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from git_updater.auth import GitHubAuth
 from git_updater.github_api import GitHubAPI
+from git_updater.icons import icon, pixmap
 from git_updater.installer import install_files
 from git_updater.workers import Worker
 from git_updater import APP_NAME, APP_VERSION, REPOSITORY_URL
@@ -38,58 +43,63 @@ QMainWindow, QWidget {
     background: #0d1117;
     color: #e6edf3;
     font-family: "Segoe UI";
-    font-size: 13px;
-}
-QFrame#topbar {
-    background: #010409;
-    border-bottom: 1px solid #30363d;
-}
-QFrame#sidebar, QFrame#surface, QFrame#setupCard, QFrame#tutorialCard {
-    background: #161b22;
-    border: 1px solid #30363d;
-    border-radius: 9px;
-}
-QLabel#brandMark {
-    background: #238636;
-    color: white;
-    border-radius: 7px;
-    font-size: 17px;
-    font-weight: 800;
-}
-QLabel#title {
-    font-size: 16px;
-    font-weight: 700;
-}
-QLabel#heading {
-    font-size: 19px;
-    font-weight: 700;
-}
-QLabel#subheading {
-    color: #8b949e;
     font-size: 12px;
 }
-QLabel#muted, QLabel#repoDescription, QLabel#pathDescription {
+QFrame#shell {
+    background: #0d1117;
+    border: 1px solid #30363d;
+}
+QFrame#titleBar {
+    background: #010409;
+    border: 0;
+    border-bottom: 1px solid #30363d;
+}
+QLabel#brandIcon {
+    background: #238636;
+    border: 1px solid #2ea043;
+    border-radius: 8px;
+}
+QLabel#brandTitle {
+    color: #f0f6fc;
+    font-size: 14px;
+    font-weight: 800;
+}
+QLabel#brandVersion {
+    color: #6e7681;
+    font-size: 9px;
+    font-weight: 700;
+}
+QLabel#topStatus {
     color: #8b949e;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 5px 9px;
+    font-size: 10px;
+    font-weight: 700;
 }
-QLabel#statusGood {
-    color: #3fb950;
-    font-weight: 600;
+QLabel#topStatus[connected="true"] {
+    color: #7ee787;
+    border-color: #238636;
+    background: #12251a;
 }
-QLabel#statusBad {
-    color: #f85149;
-    font-weight: 600;
+QLabel#topUser {
+    color: #c9d1d9;
+    font-weight: 650;
 }
 QPushButton {
     background: #21262d;
     border: 1px solid #30363d;
     border-radius: 6px;
-    color: #e6edf3;
-    padding: 8px 13px;
+    color: #c9d1d9;
+    padding: 7px 11px;
     min-height: 18px;
+    font-weight: 600;
 }
 QPushButton:hover {
     background: #30363d;
-    border-color: #8b949e;
+    border-color: #484f58;
+    color: #ffffff;
 }
 QPushButton:pressed {
     background: #161b22;
@@ -98,212 +108,543 @@ QPushButton:focus {
     outline: none;
     border-color: #58a6ff;
 }
-QPushButton#primary {
+QPushButton#primaryButton {
+    color: #ffffff;
     background: #238636;
-    border-color: #2ea043;
-    color: white;
-    font-weight: 650;
+    border: 1px solid #2ea043;
+    font-weight: 750;
 }
-QPushButton#primary:hover {
+QPushButton#primaryButton:hover {
     background: #2ea043;
+    border-color: #3fb950;
 }
-QPushButton#primary:disabled {
+QPushButton#primaryButton:pressed {
+    background: #196c2e;
+}
+QPushButton#primaryButton:disabled {
+    color: #6e7681;
     background: #21262d;
     border-color: #30363d;
-    color: #6e7681;
 }
-QPushButton#flat {
+QPushButton#softButton {
+    color: #c9d1d9;
+    background: #21262d;
+    border: 1px solid #30363d;
+}
+QPushButton#softButton:hover {
+    color: #ffffff;
+    background: #30363d;
+    border-color: #484f58;
+}
+QPushButton#flatButton {
+    color: #8b949e;
     background: transparent;
-    border-color: transparent;
+    border: 1px solid transparent;
+}
+QPushButton#flatButton:hover {
+    color: #e6edf3;
+    background: #21262d;
+    border-color: #30363d;
+}
+QPushButton#navButton {
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    color: #8b949e;
+    border-radius: 7px;
+    padding: 9px 10px;
+    min-height: 22px;
+    font-weight: 650;
+}
+QPushButton#navButton:hover {
+    color: #e6edf3;
+    background: #161b22;
+    border-color: #30363d;
+}
+QPushButton#navButton:checked {
+    color: #7ee787;
+    background: #12251a;
+    border-color: #238636;
+}
+QPushButton#windowControl {
+    color: #8b949e;
+    background: transparent;
+    border: 0;
+    border-radius: 5px;
+    padding: 0;
+    min-height: 0;
+}
+QPushButton#windowControl:hover {
+    color: #ffffff;
+    background: #30363d;
+}
+QPushButton#windowClose:hover {
+    color: #ffffff;
+    background: #da3633;
+}
+QFrame#sidebar {
+    background: #010409;
+    border: 0;
+    border-right: 1px solid #30363d;
+}
+QLabel#sidebarCaption {
+    color: #6e7681;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+QLabel#sidebarVersion {
+    color: #484f58;
+    font-size: 9px;
+}
+QFrame#sidebarAccount {
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+}
+QLabel#accountName {
+    color: #e6edf3;
+    font-size: 11px;
+    font-weight: 750;
+}
+QLabel#accountDetail {
+    color: #6e7681;
+    font-size: 9px;
+}
+QLabel#pageTitle {
+    color: #f0f6fc;
+    font-size: 20px;
+    font-weight: 800;
+}
+QLabel#pageSubtitle {
+    color: #8b949e;
+    font-size: 11px;
+}
+QLabel#sectionTitle {
+    color: #e6edf3;
+    font-size: 12px;
+    font-weight: 800;
+}
+QLabel#muted {
     color: #8b949e;
 }
-QPushButton#flat:hover {
-    background: #21262d;
-    color: #e6edf3;
+QLabel#tinyMuted {
+    color: #6e7681;
+    font-size: 9px;
+}
+QLabel#successText {
+    color: #3fb950;
+    font-weight: 700;
+}
+QLabel#errorText {
+    color: #f85149;
+    font-weight: 700;
+}
+QLabel#privateBadge {
+    color: #e3b341;
+    background: #2b2111;
+    border: 1px solid #6e4b13;
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 8px;
+    font-weight: 800;
+}
+QLabel#publicBadge {
+    color: #8b949e;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 8px;
+    font-weight: 800;
+}
+QLabel#greenBadge {
+    color: #7ee787;
+    background: #12251a;
+    border: 1px solid #238636;
+    border-radius: 5px;
+    padding: 3px 7px;
+    font-size: 9px;
+    font-weight: 800;
+}
+QFrame#panel {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 9px;
+}
+QFrame#panelHeader {
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid #30363d;
+}
+QFrame#installBar {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 9px;
 }
 QLineEdit {
+    color: #e6edf3;
     background: #0d1117;
     border: 1px solid #30363d;
     border-radius: 6px;
-    padding: 9px 10px;
-    color: #e6edf3;
+    padding: 8px 9px;
     selection-background-color: #1f6feb;
 }
 QLineEdit:focus {
-    border-color: #58a6ff;
+    border-color: #2f81f7;
 }
-QListWidget, QTreeWidget {
+QLineEdit:disabled {
+    color: #6e7681;
+    background: #161b22;
+}
+QListWidget {
+    color: #c9d1d9;
     background: #0d1117;
     border: 1px solid #30363d;
     border-radius: 7px;
-    outline: 0;
-}
-QListWidget {
     padding: 4px;
+    outline: none;
 }
 QListWidget::item {
+    padding: 8px 7px;
+    min-height: 43px;
     border-radius: 6px;
-    padding: 8px;
-    min-height: 34px;
-}
-QListWidget::item:selected {
-    background: #1f6feb33;
-    border: 1px solid #1f6feb;
-    color: #e6edf3;
+    border: 1px solid transparent;
 }
 QListWidget::item:hover:!selected {
     background: #161b22;
+    border-color: #30363d;
+}
+QListWidget::item:selected {
+    color: #e6edf3;
+    background: #12251a;
+    border-color: #238636;
 }
 QTreeWidget {
-    padding: 7px;
+    color: #c9d1d9;
+    background: #0d1117;
     alternate-background-color: #111820;
+    border: 1px solid #30363d;
+    border-radius: 7px;
+    padding: 6px;
+    outline: none;
 }
 QTreeWidget::item {
     height: 29px;
     border-radius: 4px;
 }
+QTreeWidget::item:hover {
+    background: #161b22;
+}
 QTreeWidget::item:selected {
+    color: #ffffff;
     background: #1f6feb33;
 }
 QHeaderView::section {
     background: #161b22;
-    color: #8b949e;
-    border: none;
+    color: #6e7681;
+    border: 0;
     border-bottom: 1px solid #30363d;
-    padding: 7px;
-}
-QProgressBar {
-    background: #21262d;
-    border: 1px solid #30363d;
-    border-radius: 5px;
-    height: 9px;
-    text-align: center;
-}
-QProgressBar::chunk {
-    background: #2ea043;
-    border-radius: 4px;
+    padding: 8px;
+    font-size: 9px;
+    font-weight: 800;
 }
 QScrollBar:vertical {
+    width: 7px;
     background: transparent;
-    width: 10px;
     margin: 2px;
 }
 QScrollBar::handle:vertical {
     background: #30363d;
-    border-radius: 5px;
-    min-height: 24px;
+    border-radius: 3px;
+    min-height: 28px;
 }
 QScrollBar::handle:vertical:hover {
     background: #484f58;
 }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0;
+    border: 0;
+}
+QProgressBar {
+    border: 1px solid #30363d;
+    border-radius: 4px;
+    background: #0d1117;
+    height: 8px;
+}
+QProgressBar::chunk {
+    background: #2ea043;
+    border-radius: 3px;
 }
 QDialog {
     background: #0d1117;
 }
+QFrame#dialogCard {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 12px;
+}
+QFrame#welcomeOverlay {
+    background: rgba(1, 4, 9, 238);
+    border: 0;
+}
+QFrame#welcomeCard {
+    background: #161b22;
+    border: 1px solid #3fb950;
+    border-radius: 14px;
+}
+QLabel#welcomeTitle {
+    color: #f0f6fc;
+    font-size: 21px;
+    font-weight: 850;
+}
+QLabel#welcomeText {
+    color: #8b949e;
+    font-size: 11px;
+}
+QLabel#stepNumber {
+    color: #7ee787;
+    background: #12251a;
+    border: 1px solid #238636;
+    border-radius: 7px;
+    font-size: 10px;
+    font-weight: 850;
+}
+QFrame#setupTile {
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 9px;
+}
+QLabel#setupTitle {
+    color: #e6edf3;
+    font-size: 12px;
+    font-weight: 800;
+}
+QLabel#setupDetail {
+    color: #8b949e;
+    font-size: 10px;
+}
+QFrame#tutorialCard {
+    background: #161b22;
+    border: 1px solid #238636;
+    border-radius: 12px;
+}
+QLabel#tutorialStep {
+    color: #7ee787;
+    font-size: 10px;
+    font-weight: 800;
+}
+QLabel#tutorialTitle {
+    color: #f0f6fc;
+    font-size: 18px;
+    font-weight: 850;
+}
+QLabel#tutorialDescription {
+    color: #8b949e;
+    font-size: 11px;
+}
 """
 
 
-def make_label(text="", object_name=None, word_wrap=False):
-    label = QLabel(text)
-    if object_name:
-        label.setObjectName(object_name)
-    label.setWordWrap(word_wrap)
-    return label
+def label(text="", name=None, wrap=False):
+    widget = QLabel(text)
+    if name:
+        widget.setObjectName(name)
+    widget.setWordWrap(wrap)
+    return widget
 
 
-def make_button(text, primary=False, flat=False):
-    button = QPushButton(text)
-    if primary:
-        button.setObjectName("primary")
-    elif flat:
-        button.setObjectName("flat")
-    button.setCursor(Qt.PointingHandCursor)
-    button.setFocusPolicy(Qt.NoFocus)
-    return button
+def button(text="", name="softButton", icon_name=None, color="#c9d1d9", icon_size=16):
+    widget = QPushButton(text)
+    widget.setObjectName(name)
+    widget.setCursor(Qt.CursorShape.PointingHandCursor)
+    widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    if icon_name:
+        widget.setIcon(icon(icon_name, color, icon_size))
+        widget.setIconSize(QSize(icon_size, icon_size))
+    return widget
 
 
-def circular_avatar(data, size=38):
-    pixmap = QPixmap()
+def avatar_pixmap(data, size=34):
+    source = QPixmap()
     if data:
-        pixmap.loadFromData(data)
-    if pixmap.isNull():
-        pixmap = QPixmap(size, size)
-        pixmap.fill(QColor("#30363d"))
-        painter = QPainter(pixmap)
-        painter.setPen(QColor("#e6edf3"))
-        painter.drawText(pixmap.rect(), Qt.AlignCenter, "G")
+        source.loadFromData(data)
+    if source.isNull():
+        source = QPixmap(size, size)
+        source.fill(QColor("#21262d"))
+        painter = QPainter(source)
+        painter.setPen(QColor("#7ee787"))
+        painter.drawText(source.rect(), Qt.AlignmentFlag.AlignCenter, "G")
         painter.end()
-    scaled = pixmap.scaled(size, size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    source = source.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
     result = QPixmap(size, size)
-    result.fill(Qt.transparent)
+    result.fill(Qt.GlobalColor.transparent)
     painter = QPainter(result)
-    painter.setRenderHint(QPainter.Antialiasing)
-    mask = QPainterPath()
-    mask.addEllipse(0, 0, size, size)
-    painter.setClipPath(mask)
-    painter.drawPixmap(0, 0, scaled)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    path = __import__("PySide6.QtGui", fromlist=["QPainterPath"]).QPainterPath()
+    path.addEllipse(0, 0, size, size)
+    painter.setClipPath(path)
+    painter.drawPixmap(0, 0, source)
     painter.end()
     return result
+
+
+def human_size(value):
+    try:
+        size = float(value or 0)
+    except (TypeError, ValueError):
+        return "—"
+    for unit in ("Б", "КБ", "МБ", "ГБ"):
+        if size < 1024 or unit == "ГБ":
+            return f"{size:.0f} {unit}" if unit == "Б" else f"{size:.1f} {unit}"
+        size /= 1024
+    return "—"
+
+
+class TitleBar(QFrame):
+    def __init__(self, window):
+        super().__init__(window)
+        self.window_ref = window
+        self.drag_position = None
+        self.setObjectName("titleBar")
+        self.setFixedHeight(48)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(14, 0, 8, 0)
+        row.setSpacing(9)
+
+        mark = QLabel()
+        mark.setObjectName("brandIcon")
+        mark.setFixedSize(30, 30)
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark.setPixmap(pixmap("branch", "#ffffff", 19))
+        row.addWidget(mark)
+
+        title = label(APP_NAME, "brandTitle")
+        row.addWidget(title)
+        row.addWidget(label(f"v{APP_VERSION}", "brandVersion"))
+        row.addStretch(1)
+
+        self.status = label("●  НЕ ПОДКЛЮЧЕНО", "topStatus")
+        self.status.setProperty("connected", False)
+        row.addWidget(self.status)
+
+        self.user_avatar = QLabel()
+        self.user_avatar.setFixedSize(30, 30)
+        self.user_avatar.setPixmap(avatar_pixmap(b"", 30))
+        row.addWidget(self.user_avatar)
+
+        self.user_name = label("Гость", "topUser")
+        self.user_name.setMinimumWidth(54)
+        row.addWidget(self.user_name)
+
+        self.minimize_button = button("", "windowControl", "minimize", "#8b949e", 15)
+        self.minimize_button.setFixedSize(31, 29)
+        self.minimize_button.clicked.connect(window.showMinimized)
+        row.addWidget(self.minimize_button)
+
+        self.maximize_button = button("", "windowControl", "maximize", "#8b949e", 14)
+        self.maximize_button.setFixedSize(31, 29)
+        self.maximize_button.clicked.connect(window.toggle_maximize)
+        row.addWidget(self.maximize_button)
+
+        self.close_button = button("", "windowClose", "close", "#8b949e", 15)
+        self.close_button.setFixedSize(31, 29)
+        self.close_button.clicked.connect(window.close)
+        row.addWidget(self.close_button)
+
+    def set_account(self, username, avatar):
+        self.user_name.setText(username or "Гость")
+        self.user_avatar.setPixmap(avatar_pixmap(avatar, 30))
+
+    def set_connected(self, connected, text=None):
+        self.status.setText(text or ("●  GITHUB ПОДКЛЮЧЁН" if connected else "●  НЕ ПОДКЛЮЧЕНО"))
+        self.status.setProperty("connected", bool(connected))
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
+
+    def set_maximized(self, maximized):
+        self.maximize_button.setIcon(icon("restore" if maximized else "maximize", "#8b949e", 14))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.drag_position = event.globalPosition().toPoint() - self.window_ref.frameGeometry().topLeft()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self.drag_position is not None and event.buttons() & Qt.MouseButton.LeftButton and not self.window_ref.isMaximized():
+            self.window_ref.move(event.globalPosition().toPoint() - self.drag_position)
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self.drag_position = None
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.window_ref.toggle_maximize()
 
 
 class TutorialDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Знакомство с Git-Updater")
-        self.setFixedSize(510, 330)
+        self.setWindowTitle("Обучение Git-Updater")
+        self.setFixedSize(500, 324)
+        self.setStyleSheet(STYLE)
         self.steps = [
-            ("1 / 3 · Репозитории", "Слева отображаются доступные тебе GitHub-репозитории. Выбери нужный проект, чтобы открыть его содержимое."),
-            ("2 / 3 · Выбор файлов", "В дереве файлов отмечай целые папки или отдельные файлы. Галочка на папке автоматически выбирает всё её содержимое."),
-            ("3 / 3 · Установка", "Нажми «Установить выбранное». Если в репозитории есть папка addons, её содержимое будет установлено прямо в выбранную папку Garry’s Mod addons с заменой файлов.")
+            ("01 / 03", "Выбери репозиторий", "Слева находится список твоих GitHub-репозиториев. Выбери проект — справа появится его структура и ветка по умолчанию."),
+            ("02 / 03", "Отметь нужную папку", "В дереве можно выбрать всю папку целиком или отметить отдельные файлы. Галочка на папке выбирает всё её содержимое."),
+            ("03 / 03", "Установи одним нажатием", "Git-Updater загрузит только отмеченные файлы в папку addons. Существующие файлы будут заменены, структура аддона сохранится.")
         ]
         self.index = 0
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(25, 24, 25, 22)
-        root.setSpacing(14)
+        root.setContentsMargins(23, 21, 23, 20)
+        root.setSpacing(13)
 
-        self.step_label = make_label("", "subheading")
-        self.title_label = make_label("", "heading")
-        self.body_label = make_label("", "muted", True)
-        self.body_label.setMinimumHeight(78)
-        self.indicator = make_label("", "subheading")
+        self.step = label("", "tutorialStep")
+        self.title = label("", "tutorialTitle")
+        self.description = label("", "tutorialDescription", True)
+        self.description.setMinimumHeight(72)
 
-        root.addWidget(self.step_label)
-        root.addWidget(self.title_label)
-        root.addWidget(self.body_label)
+        root.addWidget(self.step)
+        root.addWidget(self.title)
+        root.addWidget(self.description)
         root.addStretch(1)
-        root.addWidget(self.indicator)
 
-        actions = QHBoxLayout()
-        self.back_button = make_button("Назад", flat=True)
-        self.next_button = make_button("Далее", primary=True)
-        actions.addWidget(self.back_button)
-        actions.addStretch(1)
-        actions.addWidget(self.next_button)
-        root.addLayout(actions)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setRange(0, 3)
+        root.addWidget(self.progress)
 
-        self.back_button.clicked.connect(self.previous)
-        self.next_button.clicked.connect(self.advance)
+        row = QHBoxLayout()
+        self.back = button("Назад", "flatButton")
+        self.next = button("Далее", "primaryButton", "chevron", "#ffffff")
+        row.addWidget(self.back)
+        row.addStretch(1)
+        row.addWidget(self.next)
+        root.addLayout(row)
+
+        self.back.clicked.connect(self.previous)
+        self.next.clicked.connect(self.advance)
         self.update_step()
 
     def update_step(self):
-        title, body = self.steps[self.index]
-        self.step_label.setText(f"ШАГ {self.index + 1} ИЗ 3")
-        self.title_label.setText(title)
-        self.body_label.setText(body)
-        self.indicator.setText("●  " * (self.index + 1) + "○  " * (2 - self.index))
-        self.back_button.setEnabled(self.index > 0)
-        self.next_button.setText("Начать работу" if self.index == 2 else "Далее")
+        number, title, description = self.steps[self.index]
+        self.step.setText(number)
+        self.title.setText(title)
+        self.description.setText(description)
+        self.progress.setValue(self.index + 1)
+        self.back.setEnabled(self.index > 0)
+        self.next.setText("Начать работу" if self.index == 2 else "Далее")
+        if self.index == 2:
+            self.next.setIcon(QIcon())
 
     def previous(self):
-        if self.index > 0:
-            self.index -= 1
-            self.update_step()
+        self.index = max(0, self.index - 1)
+        self.update_step()
 
     def advance(self):
-        if self.index < 2:
+        if self.index < len(self.steps) - 1:
             self.index += 1
             self.update_step()
         else:
@@ -313,250 +654,517 @@ class TutorialDialog(QDialog):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        self.setObjectName("mainWindow")
         self.setWindowTitle(APP_NAME)
-        self.setMinimumSize(980, 640)
-        self.resize(1180, 760)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+        self.setMinimumSize(1040, 680)
+        self.resize(1240, 790)
         self.setStyleSheet(STYLE)
+
+        app = QApplication.instance()
+        if app and not app.windowIcon().isNull():
+            self.setWindowIcon(app.windowIcon())
 
         self.settings = QSettings("Gamoda", "Git-Updater")
         self.auth = GitHubAuth()
         self.github = None
         self.user_info = None
+        self.avatar_data = b""
         self.repositories = []
         self.selected_repository = None
         self.tree_entries = []
         self.tree_entry_map = {}
+        self.workers = []
+        self.pool = QThreadPool(self)
+        self.pool.setMaxThreadCount(5)
         self._tree_update = False
-        self._workers = []
-        self.pool = QThreadPool.globalInstance()
+        self._tutorial_pending = False
+        self.addons_path = ""
+
         self.login_timer = QTimer(self)
-        self.login_timer.setInterval(1400)
+        self.login_timer.setInterval(1200)
         self.login_timer.timeout.connect(self.check_login_status)
 
-        self._build_window()
+        self._build_ui()
         self._load_saved_path()
         self.initialize_auth()
 
-    def _build_window(self):
-        central = QWidget()
-        root = QVBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
+    def _build_ui(self):
+        shell = QFrame()
+        shell.setObjectName("shell")
+        self.setCentralWidget(shell)
 
-        topbar = QFrame()
-        topbar.setObjectName("topbar")
-        top_layout = QHBoxLayout(topbar)
-        top_layout.setContentsMargins(20, 10, 20, 10)
-        top_layout.setSpacing(11)
+        outer = QVBoxLayout(shell)
+        outer.setContentsMargins(1, 1, 1, 1)
+        outer.setSpacing(0)
 
-        mark = make_label("G", "brandMark")
-        mark.setAlignment(Qt.AlignCenter)
-        mark.setFixedSize(30, 30)
-        title = make_label(APP_NAME, "title")
-        version = make_label(f"v{APP_VERSION}", "subheading")
+        self.title_bar = TitleBar(self)
+        outer.addWidget(self.title_bar)
 
-        top_layout.addWidget(mark)
-        top_layout.addWidget(title)
-        top_layout.addWidget(version)
-        top_layout.addStretch(1)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        outer.addLayout(body, 1)
 
-        self.header_avatar = QLabel()
-        self.header_avatar.setFixedSize(34, 34)
-        self.header_avatar.setPixmap(circular_avatar(b"", 34))
-        self.header_user = make_label("Не подключено", "muted")
-        top_layout.addWidget(self.header_user)
-        top_layout.addWidget(self.header_avatar)
+        self.sidebar = self._build_sidebar()
+        body.addWidget(self.sidebar)
 
-        self.stack = QStackedWidget()
-        self.onboarding_page = self._build_onboarding_page()
-        self.main_page = self._build_main_page()
+        self.pages = QStackedWidget()
+        self.pages.setObjectName("pageStack")
+        self.repo_page = self._build_repository_page()
+        self.history_page = self._build_history_page()
+        self.settings_page = self._build_settings_page()
+        self.pages.addWidget(self.repo_page)
+        self.pages.addWidget(self.history_page)
+        self.pages.addWidget(self.settings_page)
+        body.addWidget(self.pages, 1)
 
-        self.stack.addWidget(self.onboarding_page)
-        self.stack.addWidget(self.main_page)
+        self.welcome_overlay = self._build_welcome_overlay(shell)
+        self.welcome_overlay.raise_()
 
-        root.addWidget(topbar)
-        root.addWidget(self.stack, 1)
-        self.setCentralWidget(central)
-
-    def _build_onboarding_page(self):
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(50, 34, 50, 36)
-        outer.addStretch(1)
-
-        heading = make_label("Добро пожаловать в Git-Updater", "heading")
-        subtitle = make_label("Один раз настрой папку аддонов и подключи GitHub. Дальше установка будет занимать пару нажатий.", "subheading", True)
-        subtitle.setMaximumWidth(640)
-
-        outer.addWidget(heading, 0, Qt.AlignHCenter)
-        outer.addWidget(subtitle, 0, Qt.AlignHCenter)
-        outer.addSpacing(24)
-
-        cards = QHBoxLayout()
-        cards.setSpacing(14)
-
-        path_card = QFrame()
-        path_card.setObjectName("setupCard")
-        path_layout = QVBoxLayout(path_card)
-        path_layout.setContentsMargins(18, 18, 18, 18)
-        path_layout.setSpacing(10)
-        path_layout.addWidget(make_label("01  Папка Garry’s Mod", "title"))
-        path_layout.addWidget(make_label("Укажи папку addons. Приложение запомнит её для следующих установок.", "muted", True))
-        self.path_edit = QLineEdit()
-        self.path_edit.setReadOnly(True)
-        self.path_edit.setPlaceholderText("Папка addons не выбрана")
-        path_layout.addWidget(self.path_edit)
-        self.path_button = make_button("Выбрать папку")
-        self.path_button.clicked.connect(self.choose_addons_folder)
-        path_layout.addWidget(self.path_button)
-        self.path_status = make_label("Папка не выбрана", "statusBad")
-        path_layout.addWidget(self.path_status)
-
-        github_card = QFrame()
-        github_card.setObjectName("setupCard")
-        github_layout = QVBoxLayout(github_card)
-        github_layout.setContentsMargins(18, 18, 18, 18)
-        github_layout.setSpacing(10)
-        github_layout.addWidget(make_label("02  Аккаунт GitHub", "title"))
-        github_layout.addWidget(make_label("Подключение откроется в браузере. Никаких токенов и настроек OAuth вручную.", "muted", True))
-        self.login_button = make_button("Подключить GitHub", primary=True)
-        self.login_button.clicked.connect(self.start_login)
-        github_layout.addWidget(self.login_button)
-        self.login_status = make_label("Аккаунт не подключён", "statusBad")
-        self.login_status.setWordWrap(True)
-        github_layout.addWidget(self.login_status)
-        github_layout.addStretch(1)
-
-        cards.addWidget(path_card, 1)
-        cards.addWidget(github_card, 1)
-        outer.addLayout(cards)
-        outer.addSpacing(16)
-
-        self.continue_button = make_button("Продолжить", primary=True)
-        self.continue_button.setEnabled(False)
-        self.continue_button.setMinimumWidth(170)
-        self.continue_button.clicked.connect(self.finish_setup)
-        outer.addWidget(self.continue_button, 0, Qt.AlignHCenter)
-        outer.addStretch(1)
-
-        return page
-
-    def _build_main_page(self):
-        page = QWidget()
-        layout = QHBoxLayout(page)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(14)
-
+    def _build_sidebar(self):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(285)
-        side = QVBoxLayout(sidebar)
-        side.setContentsMargins(13, 14, 13, 13)
-        side.setSpacing(10)
+        sidebar.setFixedWidth(226)
 
-        side.addWidget(make_label("РЕПОЗИТОРИИ", "subheading"))
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(11, 14, 11, 12)
+        layout.setSpacing(6)
 
-        search_row = QHBoxLayout()
-        self.repo_search = QLineEdit()
-        self.repo_search.setPlaceholderText("Найти репозиторий...")
-        self.repo_search.textChanged.connect(self.filter_repositories)
-        self.repo_refresh = make_button("↻")
-        self.repo_refresh.setFixedWidth(38)
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(4, 3, 4, 3)
+        brand_row.setSpacing(9)
+
+        brand_icon = QLabel()
+        brand_icon.setObjectName("brandIcon")
+        brand_icon.setFixedSize(35, 35)
+        brand_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        brand_icon.setPixmap(pixmap("branch", "#ffffff", 22))
+        brand_row.addWidget(brand_icon)
+
+        brand_labels = QVBoxLayout()
+        brand_labels.setSpacing(0)
+        brand_labels.addWidget(label("GIT-UPDATER", "brandTitle"))
+        brand_labels.addWidget(label("REPOSITORY DEPLOYER", "brandVersion"))
+        brand_row.addLayout(brand_labels, 1)
+        layout.addLayout(brand_row)
+        layout.addSpacing(19)
+        layout.addWidget(label("РАБОЧЕЕ ПРОСТРАНСТВО", "sidebarCaption"))
+
+        self.nav_buttons = []
+        nav_items = [
+            ("Репозитории", "repo", 0),
+            ("История установок", "history", 1),
+            ("Настройки", "settings", 2)
+        ]
+
+        for title, icon_name, index in nav_items:
+            item = button(title, "navButton", icon_name, "#8b949e", 17)
+            item.setCheckable(True)
+            item.setFixedHeight(41)
+            item.clicked.connect(lambda checked=False, value=index: self.navigate(value))
+            layout.addWidget(item)
+            self.nav_buttons.append(item)
+
+        layout.addStretch(1)
+
+        path_card = QFrame()
+        path_card.setObjectName("panel")
+        path_layout = QVBoxLayout(path_card)
+        path_layout.setContentsMargins(10, 9, 10, 9)
+        path_layout.setSpacing(5)
+        path_layout.addWidget(label("ПАПКА УСТАНОВКИ", "sidebarCaption"))
+
+        self.sidebar_path = label("Путь не выбран", "tinyMuted", True)
+        self.sidebar_path.setMaximumHeight(34)
+        path_layout.addWidget(self.sidebar_path)
+
+        change_path = button("Изменить", "flatButton", "folder", "#8b949e", 14)
+        change_path.setFixedHeight(29)
+        change_path.clicked.connect(self.choose_addons_folder)
+        path_layout.addWidget(change_path)
+        layout.addWidget(path_card)
+
+        account = QFrame()
+        account.setObjectName("sidebarAccount")
+        account_row = QHBoxLayout(account)
+        account_row.setContentsMargins(8, 8, 8, 8)
+        account_row.setSpacing(8)
+
+        self.sidebar_avatar = QLabel()
+        self.sidebar_avatar.setFixedSize(34, 34)
+        self.sidebar_avatar.setPixmap(avatar_pixmap(b"", 34))
+        account_row.addWidget(self.sidebar_avatar)
+
+        account_text = QVBoxLayout()
+        account_text.setSpacing(2)
+        self.sidebar_username = label("GitHub не подключён", "accountName")
+        self.sidebar_account_detail = label("Авторизация не выполнена", "accountDetail")
+        account_text.addWidget(self.sidebar_username)
+        account_text.addWidget(self.sidebar_account_detail)
+        account_row.addLayout(account_text, 1)
+        layout.addWidget(account)
+        layout.addWidget(label(f"Git-Updater  v{APP_VERSION}", "sidebarVersion"), 0, Qt.AlignmentFlag.AlignCenter)
+        return sidebar
+
+    def _page_heading(self, title, subtitle):
+        row = QVBoxLayout()
+        row.setSpacing(4)
+        row.addWidget(label(title, "pageTitle"))
+        row.addWidget(label(subtitle, "pageSubtitle", True))
+        return row
+
+    def _build_repository_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 17, 20, 17)
+        layout.setSpacing(13)
+
+        layout.addLayout(self._page_heading("Установка из GitHub", "Выбирай репозитории и устанавливай нужные папки прямо в Garry’s Mod."))
+        content = QHBoxLayout()
+        content.setSpacing(12)
+
+        repo_panel = QFrame()
+        repo_panel.setObjectName("panel")
+        repo_panel.setFixedWidth(302)
+        repo_layout = QVBoxLayout(repo_panel)
+        repo_layout.setContentsMargins(12, 12, 12, 12)
+        repo_layout.setSpacing(9)
+
+        top = QHBoxLayout()
+        top.addWidget(label("РЕПОЗИТОРИИ", "sectionTitle"))
+        top.addStretch(1)
+        self.repo_count = label("0", "greenBadge")
+        top.addWidget(self.repo_count)
+        self.repo_refresh = button("", "flatButton", "refresh", "#8b949e", 16)
+        self.repo_refresh.setFixedSize(30, 29)
         self.repo_refresh.setToolTip("Обновить список репозиториев")
         self.repo_refresh.clicked.connect(self.refresh_repositories)
-        search_row.addWidget(self.repo_search, 1)
-        search_row.addWidget(self.repo_refresh)
-        side.addLayout(search_row)
+        top.addWidget(self.repo_refresh)
+        repo_layout.addLayout(top)
+
+        self.repo_search = QLineEdit()
+        self.repo_search.setPlaceholderText("Поиск по репозиториям...")
+        self.repo_search.setClearButtonEnabled(True)
+        self.repo_search.textChanged.connect(self.filter_repositories)
+        repo_layout.addWidget(self.repo_search)
 
         self.repo_list = QListWidget()
-        self.repo_list.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.repo_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.repo_list.currentRowChanged.connect(self.repository_row_changed)
-        side.addWidget(self.repo_list, 1)
+        repo_layout.addWidget(self.repo_list, 1)
 
-        path_frame = QFrame()
-        path_frame.setObjectName("surface")
-        path_layout = QVBoxLayout(path_frame)
-        path_layout.setContentsMargins(11, 10, 11, 10)
-        path_layout.setSpacing(5)
-        path_layout.addWidget(make_label("ПАПКА УСТАНОВКИ", "subheading"))
-        self.main_path_label = make_label("Путь не выбран", "pathDescription", True)
-        path_layout.addWidget(self.main_path_label)
-        self.change_path_button = make_button("Изменить папку", flat=True)
-        self.change_path_button.clicked.connect(self.choose_addons_folder)
-        path_layout.addWidget(self.change_path_button)
-        side.addWidget(path_frame)
+        repo_footer = QHBoxLayout()
+        repo_footer.addWidget(label("Только доступные аккаунту проекты", "tinyMuted"))
+        repo_layout.addLayout(repo_footer)
 
-        self.logout_button = make_button("Отключить GitHub", flat=True)
-        self.logout_button.clicked.connect(self.disconnect_github)
-        side.addWidget(self.logout_button)
+        content.addWidget(repo_panel)
 
-        content = QFrame()
-        content.setObjectName("surface")
-        right = QVBoxLayout(content)
-        right.setContentsMargins(17, 15, 17, 15)
-        right.setSpacing(11)
+        file_panel = QFrame()
+        file_panel.setObjectName("panel")
+        file_layout = QVBoxLayout(file_panel)
+        file_layout.setContentsMargins(13, 12, 13, 12)
+        file_layout.setSpacing(9)
 
-        repo_header = QHBoxLayout()
-        repo_titles = QVBoxLayout()
-        self.repo_title = make_label("Выбери репозиторий", "heading")
-        self.repo_description = make_label("Содержимое выбранного проекта появится здесь.", "subheading")
-        self.repo_description.setWordWrap(True)
-        repo_titles.addWidget(self.repo_title)
-        repo_titles.addWidget(self.repo_description)
-        repo_header.addLayout(repo_titles, 1)
+        file_header = QHBoxLayout()
+        repo_name_layout = QVBoxLayout()
+        repo_name_layout.setSpacing(3)
+        self.repo_title = label("Выбери репозиторий", "sectionTitle")
+        self.repo_description = label("Структура выбранного проекта появится здесь.", "pageSubtitle", True)
+        self.repo_description.setMaximumHeight(34)
+        repo_name_layout.addWidget(self.repo_title)
+        repo_name_layout.addWidget(self.repo_description)
+        file_header.addLayout(repo_name_layout, 1)
 
-        self.tree_refresh = make_button("Обновить")
-        self.tree_refresh.clicked.connect(self.refresh_tree)
-        repo_header.addWidget(self.tree_refresh)
-        right.addLayout(repo_header)
+        self.branch_badge = label("BRANCH —", "greenBadge")
+        file_header.addWidget(self.branch_badge, 0, Qt.AlignmentFlag.AlignTop)
+        self.open_repo_button = button("", "flatButton", "external", "#8b949e", 16)
+        self.open_repo_button.setFixedSize(30, 29)
+        self.open_repo_button.setToolTip("Открыть репозиторий на GitHub")
+        self.open_repo_button.clicked.connect(self.open_selected_repository)
+        file_header.addWidget(self.open_repo_button)
+        file_layout.addLayout(file_header)
+
+        toolbar = QHBoxLayout()
+        self.tree_search = QLineEdit()
+        self.tree_search.setPlaceholderText("Поиск файлов и папок...")
+        self.tree_search.setClearButtonEnabled(True)
+        self.tree_search.textChanged.connect(self.filter_tree)
+        toolbar.addWidget(self.tree_search, 1)
+
+        self.select_all_button = button("Выбрать всё", "flatButton", "check-all", "#8b949e", 14)
+        self.select_all_button.clicked.connect(self.select_all_files)
+        toolbar.addWidget(self.select_all_button)
+
+        self.clear_selection_button = button("Сбросить", "flatButton", "close", "#8b949e", 14)
+        self.clear_selection_button.clicked.connect(self.clear_selection)
+        toolbar.addWidget(self.clear_selection_button)
+
+        file_layout.addLayout(toolbar)
 
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(2)
-        self.tree.setHeaderLabels(["ФАЙЛЫ И ПАПКИ", "ТИП"])
-        self.tree.setColumnWidth(0, 560)
+        self.tree.setColumnCount(3)
+        self.tree.setHeaderLabels(["ФАЙЛЫ И ПАПКИ", "ТИП", "РАЗМЕР"])
+        self.tree.setColumnWidth(0, 420)
+        self.tree.setColumnWidth(1, 75)
+        self.tree.setColumnWidth(2, 75)
         self.tree.setAlternatingRowColors(True)
         self.tree.setUniformRowHeights(True)
         self.tree.itemChanged.connect(self.tree_item_changed)
-        right.addWidget(self.tree, 1)
+        file_layout.addWidget(self.tree, 1)
 
-        bottom = QHBoxLayout()
-        self.selection_label = make_label("Выбрано файлов: 0", "muted")
-        bottom.addWidget(self.selection_label)
-        bottom.addStretch(1)
+        self.tree_empty = label("Выбери репозиторий слева, чтобы загрузить его структуру.", "muted", True)
+        self.tree_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tree_empty.hide()
+
+        content.addWidget(file_panel, 1)
+        layout.addLayout(content, 1)
+
+        install_bar = QFrame()
+        install_bar.setObjectName("installBar")
+        install_layout = QHBoxLayout(install_bar)
+        install_layout.setContentsMargins(13, 9, 13, 9)
+        install_layout.setSpacing(10)
+
+        selection_text = QVBoxLayout()
+        selection_text.setSpacing(2)
+        self.selection_count = label("Файлы не выбраны", "sectionTitle")
+        self.selection_detail = label("Отметь папку или отдельные файлы в дереве", "tinyMuted")
+        selection_text.addWidget(self.selection_count)
+        selection_text.addWidget(self.selection_detail)
+        install_layout.addLayout(selection_text, 1)
+
         self.install_progress = QProgressBar()
-        self.install_progress.setFixedWidth(170)
-        self.install_progress.setRange(0, 100)
-        self.install_progress.setValue(0)
+        self.install_progress.setFixedWidth(150)
+        self.install_progress.setTextVisible(False)
         self.install_progress.hide()
-        bottom.addWidget(self.install_progress)
-        self.install_button = make_button("Установить выбранное", primary=True)
+        install_layout.addWidget(self.install_progress)
+
+        self.install_button = button("Установить выбранное", "primaryButton", "download", "#ffffff", 16)
+        self.install_button.setMinimumWidth(190)
         self.install_button.clicked.connect(self.install_selected)
         self.install_button.setEnabled(False)
-        bottom.addWidget(self.install_button)
-        right.addLayout(bottom)
+        install_layout.addWidget(self.install_button)
 
-        self.main_status = make_label("Подключение к GitHub...", "subheading")
-        right.addWidget(self.main_status)
+        layout.addWidget(install_bar)
 
-        layout.addWidget(sidebar)
-        layout.addWidget(content, 1)
+        self.main_status = label("Подключи GitHub, чтобы загрузить список репозиториев.", "tinyMuted")
+        layout.addWidget(self.main_status)
         return page
 
-    def _load_saved_path(self):
-        value = self.settings.value("addons_path", "", str)
-        self.addons_path = value if value and Path(value).is_dir() else ""
-        self.path_edit.setText(self.addons_path)
-        self._update_path_state()
+    def _build_history_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 17, 20, 17)
+        layout.setSpacing(14)
+        layout.addLayout(self._page_heading("История установок", "Последние операции Git-Updater на этом компьютере."))
 
-    def _update_path_state(self):
-        configured = bool(self.addons_path and Path(self.addons_path).is_dir())
-        self.path_status.setText("Папка готова" if configured else "Папка не выбрана или недоступна")
-        self.path_status.setObjectName("statusGood" if configured else "statusBad")
-        self.path_status.style().unpolish(self.path_status)
-        self.path_status.style().polish(self.path_status)
-        self.continue_button.setEnabled(configured and self.user_info is not None)
-        if hasattr(self, "main_path_label"):
-            self.main_path_label.setText(self.addons_path or "Путь не выбран")
+        panel = QFrame()
+        panel.setObjectName("panel")
+        box = QVBoxLayout(panel)
+        box.setContentsMargins(13, 13, 13, 13)
+        box.setSpacing(9)
+
+        row = QHBoxLayout()
+        row.addWidget(label("ПОСЛЕДНИЕ ОПЕРАЦИИ", "sectionTitle"))
+        row.addStretch(1)
+        clear = button("Очистить историю", "flatButton", "trash", "#8b949e", 14)
+        clear.clicked.connect(self.clear_history)
+        row.addWidget(clear)
+        box.addLayout(row)
+
+        self.history_list = QListWidget()
+        self.history_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        box.addWidget(self.history_list, 1)
+        layout.addWidget(panel, 1)
+        self.refresh_history()
+        return page
+
+    def _build_settings_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 17, 20, 17)
+        layout.setSpacing(14)
+        layout.addLayout(self._page_heading("Настройки", "Основные параметры Git-Updater."))
+
+        path_panel = QFrame()
+        path_panel.setObjectName("panel")
+        path_layout = QVBoxLayout(path_panel)
+        path_layout.setContentsMargins(15, 14, 15, 14)
+        path_layout.setSpacing(9)
+        path_layout.addWidget(label("ПАПКА УСТАНОВКИ", "sectionTitle"))
+        path_layout.addWidget(label("Папка Garry’s Mod addons. Она запоминается и используется для всех следующих установок.", "pageSubtitle", True))
+
+        self.settings_path = QLineEdit()
+        self.settings_path.setReadOnly(True)
+        path_layout.addWidget(self.settings_path)
+
+        path_actions = QHBoxLayout()
+        path_actions.addStretch(1)
+        choose = button("Выбрать папку", "softButton", "folder", "#c9d1d9", 15)
+        choose.clicked.connect(self.choose_addons_folder)
+        path_actions.addWidget(choose)
+        path_layout.addLayout(path_actions)
+        layout.addWidget(path_panel)
+
+        auth_panel = QFrame()
+        auth_panel.setObjectName("panel")
+        auth_layout = QVBoxLayout(auth_panel)
+        auth_layout.setContentsMargins(15, 14, 15, 14)
+        auth_layout.setSpacing(9)
+        auth_layout.addWidget(label("АККАУНТ GITHUB", "sectionTitle"))
+        auth_layout.addWidget(label("Авторизация выполняется официальным GitHub CLI через браузер. Учётные данные хранятся CLI, а не в настройках Git-Updater.", "pageSubtitle", True))
+
+        self.settings_account = label("Не подключён", "muted")
+        auth_layout.addWidget(self.settings_account)
+        auth_actions = QHBoxLayout()
+        auth_actions.addStretch(1)
+        self.settings_login_button = button("Подключить GitHub", "primaryButton", "login", "#ffffff", 15)
+        self.settings_login_button.clicked.connect(self.start_login)
+        auth_actions.addWidget(self.settings_login_button)
+        self.settings_logout_button = button("Отключить", "flatButton", "logout", "#8b949e", 15)
+        self.settings_logout_button.clicked.connect(self.disconnect_github)
+        auth_actions.addWidget(self.settings_logout_button)
+        auth_layout.addLayout(auth_actions)
+        layout.addWidget(auth_panel)
+        layout.addStretch(1)
+        return page
+
+    def _build_welcome_overlay(self, parent):
+        overlay = QFrame(parent)
+        overlay.setObjectName("welcomeOverlay")
+        outer = QVBoxLayout(overlay)
+        outer.setContentsMargins(20, 20, 20, 20)
+        outer.addStretch(1)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+
+        card = QFrame()
+        card.setObjectName("welcomeCard")
+        card.setMaximumWidth(740)
+        card.setMinimumWidth(650)
+        box = QVBoxLayout(card)
+        box.setContentsMargins(25, 22, 25, 22)
+        box.setSpacing(12)
+
+        brand_row = QHBoxLayout()
+        brand_row.addStretch(1)
+        mark = QLabel()
+        mark.setObjectName("brandIcon")
+        mark.setFixedSize(45, 45)
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark.setPixmap(pixmap("branch", "#ffffff", 27))
+        brand_row.addWidget(mark)
+        brand_row.addStretch(1)
+        box.addLayout(brand_row)
+
+        title = label("Добро пожаловать в Git-Updater", "welcomeTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(title)
+        subtitle = label("Один раз настрой папку установки и подключи GitHub. Дальше устанавливай скрипты и аддоны в пару нажатий.", "welcomeText", True)
+        subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(subtitle)
+
+        tiles = QHBoxLayout()
+        tiles.setSpacing(10)
+
+        path_tile = QFrame()
+        path_tile.setObjectName("setupTile")
+        path_box = QVBoxLayout(path_tile)
+        path_box.setContentsMargins(13, 12, 13, 12)
+        path_box.setSpacing(7)
+        path_title_row = QHBoxLayout()
+        path_title_row.addWidget(label("01", "stepNumber"))
+        path_title_row.addWidget(label("ПАПКА GARry's MOD".upper(), "setupTitle"))
+        path_title_row.addStretch(1)
+        path_box.addLayout(path_title_row)
+        path_box.addWidget(label("Укажи папку addons. Приложение запомнит её.", "setupDetail", True))
+        self.welcome_path_label = label("Папка не выбрана", "tinyMuted", True)
+        self.welcome_path_label.setMinimumHeight(30)
+        path_box.addWidget(self.welcome_path_label)
+        self.welcome_path_button = button("Выбрать папку", "softButton", "folder", "#c9d1d9", 14)
+        self.welcome_path_button.clicked.connect(self.choose_addons_folder)
+        path_box.addWidget(self.welcome_path_button)
+
+        login_tile = QFrame()
+        login_tile.setObjectName("setupTile")
+        login_box = QVBoxLayout(login_tile)
+        login_box.setContentsMargins(13, 12, 13, 12)
+        login_box.setSpacing(7)
+        login_title_row = QHBoxLayout()
+        login_title_row.addWidget(label("02", "stepNumber"))
+        login_title_row.addWidget(label("АККАУНТ GITHUB", "setupTitle"))
+        login_title_row.addStretch(1)
+        login_box.addLayout(login_title_row)
+        login_box.addWidget(label("Вход откроется в браузере через GitHub CLI.", "setupDetail", True))
+        self.welcome_account_label = label("Аккаунт не подключён", "tinyMuted", True)
+        self.welcome_account_label.setMinimumHeight(30)
+        login_box.addWidget(self.welcome_account_label)
+        self.welcome_login_button = button("Подключить GitHub", "primaryButton", "github", "#ffffff", 15)
+        self.welcome_login_button.clicked.connect(self.start_login)
+        login_box.addWidget(self.welcome_login_button)
+
+        tiles.addWidget(path_tile, 1)
+        tiles.addWidget(login_tile, 1)
+        box.addLayout(tiles)
+
+        status_row = QHBoxLayout()
+        self.welcome_status = label("Выбери папку и подключи GitHub, чтобы продолжить.", "tinyMuted", True)
+        status_row.addWidget(self.welcome_status, 1)
+        self.welcome_continue = button("Продолжить", "primaryButton", "chevron", "#ffffff", 16)
+        self.welcome_continue.setEnabled(False)
+        self.welcome_continue.clicked.connect(self.finish_setup)
+        status_row.addWidget(self.welcome_continue)
+        box.addLayout(status_row)
+
+        row.addWidget(card)
+        row.addStretch(1)
+        outer.addLayout(row)
+        outer.addStretch(1)
+        overlay.setGeometry(parent.rect())
+        return overlay
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "welcome_overlay") and self.welcome_overlay.isVisible():
+            self.welcome_overlay.setGeometry(self.centralWidget().rect())
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.title_bar.set_maximized(self.isMaximized())
+
+    def toggle_maximize(self):
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+        self.title_bar.set_maximized(self.isMaximized())
+
+    def navigate(self, index):
+        self.pages.setCurrentIndex(index)
+        for button_index, item in enumerate(self.nav_buttons):
+            item.setChecked(button_index == index)
+        if index == 1:
+            self.refresh_history()
+        if index == 2:
+            self.settings_path.setText(self.addons_path)
+            if self.user_info:
+                self.settings_account.setText(f"{self.user_info.get('login', '')} · Подключено")
+            else:
+                self.settings_account.setText("Не подключён")
+
+    def _load_saved_path(self):
+        path = self.settings.value("addons_path", "", str)
+        self.addons_path = path if path and Path(path).is_dir() else ""
+        self._update_path_labels()
+
+    def _update_path_labels(self):
+        display = self.addons_path or "Папка не выбрана"
+        self.sidebar_path.setText(display)
+        self.welcome_path_label.setText(display)
+        self.settings_path.setText(self.addons_path)
+        self._update_onboarding_state()
 
     def choose_addons_folder(self):
         start = self.addons_path or str(Path.home())
@@ -564,166 +1172,77 @@ class MainWindow(QMainWindow):
         if not selected:
             return
 
-        path = Path(selected)
+        path = Path(selected).expanduser().resolve()
         if path.name.lower() != "addons":
             answer = QMessageBox.question(
                 self,
                 "Проверка папки",
                 "Выбрана папка не с названием addons. Использовать её как папку установки?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
             )
-            if answer != QMessageBox.Yes:
+            if answer != QMessageBox.StandardButton.Yes:
                 return
 
-        self.addons_path = str(path.resolve())
+        self.addons_path = str(path)
         self.settings.setValue("addons_path", self.addons_path)
-        self.path_edit.setText(self.addons_path)
-        self._update_path_state()
+        self._update_path_labels()
+        self.main_status.setText(f"Папка установки: {self.addons_path}")
 
     def initialize_auth(self):
         if not self.auth.available():
-            self.login_status.setText("GitHub CLI отсутствует. Запусти готовую Windows-сборку.")
-            self.login_button.setEnabled(False)
-            self.stack.setCurrentWidget(self.onboarding_page)
+            self.set_status(False, "GITHUB CLI НЕ НАЙДЕН")
+            self.welcome_account_label.setText("В сборке отсутствует GitHub CLI.")
+            self.welcome_login_button.setEnabled(False)
+            self.welcome_status.setText("Сборка приложения не содержит компонент авторизации.")
+            self.welcome_overlay.show()
             return
 
         if self.auth.is_authenticated():
-            self.login_status.setText("Проверяю аккаунт GitHub...")
-            self.login_status.setObjectName("statusGood")
-            self._load_profile()
+            self.set_status(True, "ПРОВЕРКА АККАУНТА")
+            self.load_profile()
         else:
-            self.login_status.setText("Аккаунт не подключён")
-            self.stack.setCurrentWidget(self.onboarding_page)
+            self.set_status(False)
+            self.welcome_overlay.show()
+            if self.addons_path:
+                self.main_status.setText("Папка установки сохранена. Подключи GitHub.")
+
+    def set_status(self, connected, text=None):
+        self.title_bar.set_connected(connected, text)
 
     def start_login(self):
         try:
             self.auth.start_login()
-        except Exception as error:
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             QMessageBox.critical(self, "Ошибка авторизации", str(error))
             return
 
-        self.login_button.setEnabled(False)
-        self.login_button.setText("Ожидание подтверждения...")
-        self.login_status.setText("Заверши вход в открывшемся окне GitHub CLI и браузере.")
-        self.login_status.setObjectName("statusGood")
+        self.welcome_login_button.setEnabled(False)
+        self.welcome_login_button.setText("Ожидание подтверждения...")
+        self.settings_login_button.setEnabled(False)
+        self.welcome_account_label.setText("Заверши вход в браузере и окне GitHub CLI.")
+        self.welcome_status.setText("Ожидаю подтверждения авторизации GitHub...")
         self.login_timer.start()
 
     def check_login_status(self):
         if not self.auth.is_authenticated():
             return
         self.login_timer.stop()
-        self.login_status.setText("GitHub подключён. Загружаю профиль...")
-        self._load_profile()
-
-    def _load_profile(self):
-        try:
-            token = self.auth.token()
-        except Exception as error:
-            self.login_status.setText(str(error))
-            self.login_button.setEnabled(True)
-            self.login_button.setText("Подключить GitHub")
-            return
-
-        api = GitHubAPI(token)
-
-        def task(progress):
-            user = api.current_user()
-            repos = api.repositories()
-            avatar = api.avatar(user.get("avatar_url", "")) if user.get("avatar_url") else b""
-            return {"api": api, "user": user, "repos": repos, "avatar": avatar}
-
-        self.login_status.setText("Загружаю профиль и репозитории...")
-        self._run_async(
-            task,
-            self.profile_loaded,
-            self.profile_failed
-        )
-
-    def profile_loaded(self, result):
-        self.github = result["api"]
-        self.user_info = result["user"]
-        self.repositories = result["repos"]
-        username = self.user_info.get("login", "GitHub")
-        self.header_user.setText(username)
-        self.header_avatar.setPixmap(circular_avatar(result.get("avatar"), 34))
-        self.login_status.setText(f"Подключено: {username}")
-        self.login_status.setObjectName("statusGood")
-        self.login_button.setText("GitHub подключён")
-        self.login_button.setEnabled(False)
-        self._update_path_state()
-        self.populate_repositories()
-
-        if self.addons_path:
-            self.stack.setCurrentWidget(self.main_page)
-            self.main_status.setText(f"GitHub: {username} · Репозиториев: {len(self.repositories)}")
-            if not self.settings.value("tutorial_seen", False, bool):
-                QTimer.singleShot(350, self.show_tutorial)
-        else:
-            self.stack.setCurrentWidget(self.onboarding_page)
-
-    def profile_failed(self, message):
-        self.login_status.setText(message)
-        self.login_status.setObjectName("statusBad")
-        self.login_button.setText("Повторить подключение")
-        self.login_button.setEnabled(True)
-        self.stack.setCurrentWidget(self.onboarding_page)
-
-    def finish_setup(self):
-        if not self.addons_path or not self.user_info:
-            return
-        self.settings.setValue("tutorial_seen", True)
-        self.stack.setCurrentWidget(self.main_page)
-        self.main_status.setText(f"GitHub: {self.user_info.get('login', '')} · Репозиториев: {len(self.repositories)}")
-        self.show_tutorial()
-
-    def show_tutorial(self):
-        dialog = TutorialDialog(self)
-        dialog.exec()
-        self.settings.setValue("tutorial_seen", True)
-
-    def disconnect_github(self):
-        answer = QMessageBox.question(
-            self,
-            "Отключить GitHub",
-            "Завершить сохранённую авторизацию GitHub на этом компьютере?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No
-        )
-        if answer != QMessageBox.Yes:
-            return
-        try:
-            self.auth.logout(self.user_info.get("login") if self.user_info else None)
-        except Exception as error:
-            QMessageBox.warning(self, "Не удалось отключить GitHub", str(error))
-            return
-
-        self.github = None
-        self.user_info = None
-        self.repositories = []
-        self.header_user.setText("Не подключено")
-        self.header_avatar.setPixmap(circular_avatar(b"", 34))
-        self.repo_list.clear()
-        self.tree.clear()
-        self.stack.setCurrentWidget(self.onboarding_page)
-        self.login_status.setText("Аккаунт отключён")
-        self.login_status.setObjectName("statusBad")
-        self.login_button.setText("Подключить GitHub")
-        self.login_button.setEnabled(True)
-        self.continue_button.setEnabled(False)
+        self.welcome_status.setText("GitHub подключён. Загружаю профиль...")
+        self.load_profile()
 
     def _run_async(self, function, on_success, on_failure, on_progress=None):
         worker = Worker(function)
-        self._workers.append(worker)
+        self.workers.append(worker)
 
         def success(result):
-            if worker in self._workers:
-                self._workers.remove(worker)
+            if worker in self.workers:
+                self.workers.remove(worker)
             on_success(result)
 
         def failure(message):
-            if worker in self._workers:
-                self._workers.remove(worker)
+            if worker in self.workers:
+                self.workers.remove(worker)
             on_failure(message)
 
         worker.signals.finished.connect(success)
@@ -732,29 +1251,155 @@ class MainWindow(QMainWindow):
             worker.signals.progress.connect(on_progress)
         self.pool.start(worker)
 
+    def load_profile(self):
+        try:
+            token = self.auth.token()
+        except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+            self.welcome_status.setText(str(error))
+            self.welcome_login_button.setEnabled(True)
+            self.welcome_login_button.setText("Повторить подключение")
+            return
+
+        api = GitHubAPI(token)
+
+        def task(progress):
+            user = api.current_user()
+            repositories = api.repositories()
+            avatar = api.avatar(user.get("avatar_url", "")) if user.get("avatar_url") else b""
+            return {"api": api, "user": user, "repositories": repositories, "avatar": avatar}
+
+        self.welcome_status.setText("Загружаю профиль и репозитории...")
+        self._run_async(task, self.profile_loaded, self.profile_failed)
+
+    def profile_loaded(self, result):
+        self.github = result["api"]
+        self.user_info = result["user"]
+        self.repositories = result["repositories"]
+        self.avatar_data = result["avatar"]
+        username = self.user_info.get("login", "GitHub")
+
+        self.title_bar.set_account(username, self.avatar_data)
+        self.sidebar_avatar.setPixmap(avatar_pixmap(self.avatar_data, 34))
+        self.sidebar_username.setText(username)
+        self.sidebar_account_detail.setText("Аккаунт подключён")
+        self.welcome_account_label.setText(f"Подключено: {username}")
+        self.welcome_login_button.setText("GitHub подключён")
+        self.welcome_login_button.setEnabled(False)
+        self.settings_account.setText(f"{username} · Подключено")
+        self.settings_login_button.setEnabled(False)
+        self.settings_logout_button.setEnabled(True)
+
+        self.set_status(True)
+        self.populate_repositories()
+        self.main_status.setText(f"GitHub: {username} · Репозиториев: {len(self.repositories)}")
+        self._update_onboarding_state()
+
+        if self.addons_path:
+            self.welcome_overlay.hide()
+            if not self.settings.value("tutorial_seen", False, bool):
+                QTimer.singleShot(300, self.show_tutorial)
+
+    def profile_failed(self, message):
+        self.set_status(False)
+        self.welcome_status.setText(message)
+        self.welcome_account_label.setText("Не удалось получить профиль")
+        self.welcome_login_button.setEnabled(True)
+        self.welcome_login_button.setText("Повторить подключение")
+        self.settings_login_button.setEnabled(True)
+        self.welcome_overlay.show()
+
+    def _update_onboarding_state(self):
+        path_ready = bool(self.addons_path and Path(self.addons_path).is_dir())
+        account_ready = self.user_info is not None
+        self.welcome_continue.setEnabled(path_ready and account_ready)
+
+        if path_ready and account_ready:
+            self.welcome_status.setText("Всё готово. Можно переходить к работе.")
+        elif path_ready:
+            self.welcome_status.setText("Папка выбрана. Осталось подключить GitHub.")
+        elif account_ready:
+            self.welcome_status.setText("GitHub подключён. Укажи папку addons.")
+        else:
+            self.welcome_status.setText("Выбери папку установки и подключи GitHub.")
+
+    def finish_setup(self):
+        if not self.addons_path or not self.user_info:
+            return
+        self.welcome_overlay.hide()
+        if not self.settings.value("tutorial_seen", False, bool):
+            self.show_tutorial()
+
+    def show_tutorial(self):
+        dialog = TutorialDialog(self)
+        dialog.exec()
+        self.settings.setValue("tutorial_seen", True)
+
+    def disconnect_github(self):
+        if not self.user_info:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Отключить GitHub",
+            "Завершить сохранённую авторизацию GitHub на этом компьютере?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.auth.logout(self.user_info.get("login"))
+        except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+            QMessageBox.warning(self, "Ошибка отключения", str(error))
+            return
+
+        self.github = None
+        self.user_info = None
+        self.repositories = []
+        self.selected_repository = None
+        self.repo_list.clear()
+        self.tree.clear()
+        self.title_bar.set_account("Гость", b"")
+        self.title_bar.set_connected(False)
+        self.sidebar_avatar.setPixmap(avatar_pixmap(b"", 34))
+        self.sidebar_username.setText("GitHub не подключён")
+        self.sidebar_account_detail.setText("Авторизация не выполнена")
+        self.settings_account.setText("Не подключён")
+        self.settings_login_button.setEnabled(True)
+        self.settings_logout_button.setEnabled(False)
+        self.welcome_login_button.setEnabled(True)
+        self.welcome_login_button.setText("Подключить GitHub")
+        self.welcome_overlay.show()
+        self._update_onboarding_state()
+
     def populate_repositories(self):
         self.repo_list.blockSignals(True)
         self.repo_list.clear()
 
         for repository in self.repositories:
-            full_name = repository.get("full_name", "")
+            name = repository.get("name", "")
+            owner = repository.get("owner", {}).get("login", "")
             description = repository.get("description") or "Нет описания"
-            item = QListWidgetItem(f"{full_name}\n{description}")
-            item.setData(Qt.UserRole, repository)
-            item.setToolTip(f"{full_name}\n{description}")
-            item.setSizeHint(QSize(230, 58))
+            visibility = "Приватный" if repository.get("private") else "Публичный"
+            language = repository.get("language") or "Проект"
+            item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.UserRole, repository)
+            item.setText(f"{name}\n{owner}  ·  {language}  ·  {visibility}")
+            item.setToolTip(f"{repository.get('full_name')}\n{description}")
+            item.setIcon(icon("repo", "#3fb950" if not repository.get("private") else "#e3b341", 16))
+            item.setSizeHint(QSize(270, 61))
             self.repo_list.addItem(item)
 
         self.repo_list.blockSignals(False)
+        self.repo_count.setText(str(len(self.repositories)))
         self.filter_repositories(self.repo_search.text())
 
-    def filter_repositories(self, text):
-        query = text.strip().lower()
+    def filter_repositories(self, query):
+        needle = query.strip().lower()
         for index in range(self.repo_list.count()):
             item = self.repo_list.item(index)
-            repository = item.data(Qt.UserRole) or {}
-            haystack = f"{repository.get('full_name', '')} {repository.get('description') or ''}".lower()
-            item.setHidden(query not in haystack)
+            repository = item.data(Qt.ItemDataRole.UserRole) or {}
+            haystack = " ".join(str(repository.get(key) or "") for key in ("name", "full_name", "description", "language")).lower()
+            item.setHidden(needle not in haystack)
 
     def refresh_repositories(self):
         if not self.github:
@@ -769,7 +1414,7 @@ class MainWindow(QMainWindow):
             self.repositories = repositories
             self.populate_repositories()
             self.repo_refresh.setEnabled(True)
-            self.main_status.setText(f"Репозиториев: {len(repositories)}")
+            self.main_status.setText(f"Список обновлён · Репозиториев: {len(repositories)}")
 
         def failure(message):
             self.repo_refresh.setEnabled(True)
@@ -781,24 +1426,27 @@ class MainWindow(QMainWindow):
         if row < 0:
             return
         item = self.repo_list.item(row)
-        repository = item.data(Qt.UserRole)
-        if repository:
-            self.select_repository(repository)
+        if item:
+            repository = item.data(Qt.ItemDataRole.UserRole)
+            if repository:
+                self.select_repository(repository)
 
     def select_repository(self, repository):
         self.selected_repository = repository
         self.repo_title.setText(repository.get("full_name", "Репозиторий"))
         self.repo_description.setText(repository.get("description") or "Нет описания")
+        self.branch_badge.setText(f"BRANCH · {repository.get('default_branch') or 'main'}")
         self.tree.clear()
+        self.tree_entries = []
+        self.tree_entry_map = {}
         self.install_button.setEnabled(False)
-        self.selection_label.setText("Загружаю дерево файлов...")
+        self.selection_count.setText("Загружаю содержимое...")
+        self.selection_detail.setText("Получаю дерево файлов из GitHub")
         self.main_status.setText(f"Загружаю {repository.get('full_name')}...")
 
         def task(progress):
-            return self.github.repository_tree(
-                repository["full_name"],
-                repository.get("default_branch") or "main"
-            )
+            branch = repository.get("default_branch") or "main"
+            return self.github.repository_tree(repository["full_name"], branch)
 
         self._run_async(task, self.tree_loaded, self.tree_failed)
 
@@ -806,11 +1454,12 @@ class MainWindow(QMainWindow):
         if self.selected_repository:
             self.select_repository(self.selected_repository)
 
+    def open_selected_repository(self):
+        if self.selected_repository:
+            QDesktopServices.openUrl(QUrl(self.selected_repository.get("html_url", "")))
+
     def tree_loaded(self, entries):
-        self.tree_entries = [
-            entry for entry in entries
-            if entry.get("type") in ("blob", "tree")
-        ]
+        self.tree_entries = [entry for entry in entries if entry.get("type") in ("blob", "tree")]
         self.tree_entry_map = {
             entry["path"]: entry
             for entry in self.tree_entries
@@ -818,12 +1467,14 @@ class MainWindow(QMainWindow):
         }
         self._populate_tree()
         self.install_button.setEnabled(bool(self.tree_entry_map))
-        self.selection_label.setText(f"Файлов в репозитории: {len(self.tree_entry_map)}")
-        self.main_status.setText("Отметь папки или отдельные файлы для установки.")
+        self.selection_count.setText(f"Файлов в репозитории: {len(self.tree_entry_map)}")
+        self.selection_detail.setText("Выбери папку целиком или отдельные файлы")
+        self.main_status.setText("Дерево репозитория загружено.")
 
     def tree_failed(self, message):
         self.main_status.setText(message)
-        self.selection_label.setText("Не удалось загрузить содержимое")
+        self.selection_count.setText("Не удалось загрузить содержимое")
+        self.selection_detail.setText("Проверь доступ к репозиторию и подключение к интернету")
 
     def _populate_tree(self):
         self._tree_update = True
@@ -834,37 +1485,43 @@ class MainWindow(QMainWindow):
             path = entry["path"]
             parts = path.split("/")
             parent_item = None
-            prefix_parts = []
+            prefix = []
 
             for index, part in enumerate(parts):
-                prefix_parts.append(part)
-                current_path = "/".join(prefix_parts)
-                is_leaf = index == len(parts) - 1
-                is_folder = not is_leaf or entry.get("type") == "tree"
+                prefix.append(part)
+                node_path = "/".join(prefix)
+                leaf = index == len(parts) - 1
+                is_folder = not leaf or entry.get("type") == "tree"
 
-                if current_path in nodes:
-                    item, existing_folder = nodes[current_path]
-                    if is_leaf and not existing_folder and not is_folder:
-                        item.setText(1, "Файл")
+                if node_path in nodes:
+                    item, existing_folder = nodes[node_path]
                 else:
+                    values = [part, "Папка" if is_folder else "Файл", "" if is_folder else human_size(entry.get("size"))]
                     if parent_item is None:
-                        item = QTreeWidgetItem(self.tree, [part, "Папка" if is_folder else "Файл"])
+                        item = QTreeWidgetItem(self.tree, values)
                     else:
-                        item = QTreeWidgetItem(parent_item, [part, "Папка" if is_folder else "Файл"])
-                    item.setData(0, Qt.UserRole, current_path)
-                    item.setData(0, Qt.UserRole + 1, is_folder)
-                    item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-                    item.setCheckState(0, Qt.Unchecked)
+                        item = QTreeWidgetItem(parent_item, values)
+                    item.setData(0, Qt.ItemDataRole.UserRole, node_path)
+                    item.setData(0, Qt.ItemDataRole.UserRole + 1, is_folder)
+                    item.setFlags(
+                        item.flags()
+                        | Qt.ItemFlag.ItemIsUserCheckable
+                        | Qt.ItemFlag.ItemIsEnabled
+                        | Qt.ItemFlag.ItemIsSelectable
+                    )
+                    item.setCheckState(0, Qt.CheckState.Unchecked)
                     if is_folder:
-                        item.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon))
+                        item.setIcon(0, icon("folder", "#d29922", 16))
                     else:
-                        item.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon))
-                    nodes[current_path] = (item, is_folder)
+                        color = "#a5d6ff" if path.lower().endswith((".lua", ".py", ".js", ".ts", ".json")) else "#8b949e"
+                        item.setIcon(0, icon("file", color, 15))
+                    nodes[node_path] = (item, is_folder)
 
                 parent_item = item
 
-        self.tree.expandToDepth(0)
+        self.tree.expandToDepth(1)
         self._tree_update = False
+        self.update_selection_count()
 
     def tree_item_changed(self, item, column):
         if self._tree_update or column != 0:
@@ -872,20 +1529,20 @@ class MainWindow(QMainWindow):
 
         self._tree_update = True
         state = item.checkState(0)
-        is_folder = bool(item.data(0, Qt.UserRole + 1))
+        is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
 
-        if is_folder and state in (Qt.Checked, Qt.Unchecked):
+        if is_folder and state in (Qt.CheckState.Checked, Qt.CheckState.Unchecked):
             self._set_children_state(item, state)
 
         parent = item.parent()
         while parent:
-            child_states = [parent.child(index).checkState(0) for index in range(parent.childCount())]
-            if child_states and all(value == Qt.Checked for value in child_states):
-                parent.setCheckState(0, Qt.Checked)
-            elif child_states and all(value == Qt.Unchecked for value in child_states):
-                parent.setCheckState(0, Qt.Unchecked)
+            values = [parent.child(index).checkState(0) for index in range(parent.childCount())]
+            if values and all(value == Qt.CheckState.Checked for value in values):
+                parent.setCheckState(0, Qt.CheckState.Checked)
+            elif values and all(value == Qt.CheckState.Unchecked for value in values):
+                parent.setCheckState(0, Qt.CheckState.Unchecked)
             else:
-                parent.setCheckState(0, Qt.PartiallyChecked)
+                parent.setCheckState(0, Qt.CheckState.PartiallyChecked)
             parent = parent.parent()
 
         self._tree_update = False
@@ -900,21 +1557,20 @@ class MainWindow(QMainWindow):
     def _selected_nodes(self):
         result = []
 
-        def walk(item, inherited=False):
-            checked = inherited or item.checkState(0) == Qt.Checked
-            path = item.data(0, Qt.UserRole)
-            is_folder = bool(item.data(0, Qt.UserRole + 1))
+        def walk(item):
+            checked = item.checkState(0) == Qt.CheckState.Checked
+            path = item.data(0, Qt.ItemDataRole.UserRole)
+            is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
 
             if checked:
                 result.append((path, is_folder))
                 return
 
             for index in range(item.childCount()):
-                walk(item.child(index), False)
+                walk(item.child(index))
 
         for index in range(self.tree.topLevelItemCount()):
             walk(self.tree.topLevelItem(index))
-
         return result
 
     def selected_file_paths(self):
@@ -924,10 +1580,7 @@ class MainWindow(QMainWindow):
         for path, is_folder in selected:
             if is_folder:
                 prefix = path.rstrip("/") + "/"
-                files.update(
-                    file_path for file_path in self.tree_entry_map
-                    if file_path.startswith(prefix)
-                )
+                files.update(file_path for file_path in self.tree_entry_map if file_path.startswith(prefix))
             elif path in self.tree_entry_map:
                 files.add(path)
 
@@ -935,7 +1588,59 @@ class MainWindow(QMainWindow):
 
     def update_selection_count(self):
         files = self.selected_file_paths()
-        self.selection_label.setText(f"Выбрано файлов: {len(files)}")
+        self.selection_count.setText(f"Выбрано файлов: {len(files)}")
+        if files:
+            self.selection_detail.setText(f"Назначение: {self.addons_path or 'папка не выбрана'}")
+        elif self.tree_entry_map:
+            self.selection_detail.setText("Выбери папку целиком или отдельные файлы")
+        self.install_button.setEnabled(bool(files) and bool(self.addons_path) and bool(self.github))
+
+    def select_all_files(self):
+        self._tree_update = True
+        for index in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(index)
+            item.setCheckState(0, Qt.CheckState.Checked)
+            self._set_children_state(item, Qt.CheckState.Checked)
+        self._tree_update = False
+        self.update_selection_count()
+
+    def clear_selection(self):
+        self._tree_update = True
+        for index in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(index)
+            item.setCheckState(0, Qt.CheckState.Unchecked)
+            self._set_children_state(item, Qt.CheckState.Unchecked)
+        self._tree_update = False
+        self.update_selection_count()
+
+    def filter_tree(self, query):
+        needle = query.strip().lower()
+
+        def apply(item):
+            own_match = needle in item.text(0).lower()
+            child_match = False
+            for index in range(item.childCount()):
+                if apply(item.child(index)):
+                    child_match = True
+            visible = not needle or own_match or child_match
+            item.setHidden(not visible)
+            if needle and child_match:
+                item.setExpanded(True)
+            return visible
+
+        for index in range(self.tree.topLevelItemCount()):
+            apply(self.tree.topLevelItem(index))
+
+    def _existing_target_count(self, files):
+        root = Path(self.addons_path)
+        count = 0
+        for file_path in files:
+            parts = Path(file_path).parts
+            if parts and parts[0].lower() == "addons":
+                parts = parts[1:]
+            if parts and root.joinpath(*parts).exists():
+                count += 1
+        return count
 
     def install_selected(self):
         if not self.github or not self.selected_repository or not self.addons_path:
@@ -946,29 +1651,18 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Ничего не выбрано", "Отметь папку или файлы, которые нужно установить.")
             return
 
-        root = Path(self.addons_path)
-        overwrite_count = 0
-        for file_path in files:
-            parts = Path(file_path).parts
-            if parts and parts[0].lower() == "addons":
-                parts = parts[1:]
-            if parts and (root.joinpath(*parts)).exists():
-                overwrite_count += 1
-
-        text = (
-            f"Будет установлено файлов: {len(files)}\n"
-            f"Уже существующих файлов для замены: {overwrite_count}\n\n"
-            f"Папка назначения:\n{self.addons_path}\n\n"
-            "Продолжить?"
-        )
+        existing = self._existing_target_count(files)
         answer = QMessageBox.question(
             self,
             "Подтверждение установки",
-            text,
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No
+            f"Будет установлено файлов: {len(files)}\n"
+            f"Существующих файлов для замены: {existing}\n\n"
+            f"Папка назначения:\n{self.addons_path}\n\n"
+            "Продолжить?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
         )
-        if answer != QMessageBox.Yes:
+        if answer != QMessageBox.StandardButton.Yes:
             return
 
         repository = self.selected_repository
@@ -976,10 +1670,11 @@ class MainWindow(QMainWindow):
         destination = self.addons_path
 
         self.install_button.setEnabled(False)
-        self.tree_refresh.setEnabled(False)
+        self.repo_refresh.setEnabled(False)
+        self.install_progress.setRange(0, len(files))
         self.install_progress.setValue(0)
         self.install_progress.show()
-        self.main_status.setText("Установка файлов...")
+        self.main_status.setText("Подготавливаю установку...")
 
         def task(progress):
             return install_files(
@@ -991,18 +1686,28 @@ class MainWindow(QMainWindow):
                 progress
             )
 
-        def update_progress(current, total, path):
-            self.install_progress.setRange(0, max(total, 1))
+        def progress(current, total, path):
+            self.install_progress.setRange(0, max(1, total))
             self.install_progress.setValue(current)
-            self.main_status.setText(f"Установка {current}/{total}: {path}")
+            self.main_status.setText(f"Установка {current}/{total} · {path}")
 
         def success(result):
             self.install_button.setEnabled(True)
-            self.tree_refresh.setEnabled(True)
+            self.repo_refresh.setEnabled(True)
             self.install_progress.hide()
+            record = {
+                "repository": repository.get("full_name", ""),
+                "branch": branch,
+                "completed": result["completed"],
+                "total": result["total"],
+                "date": datetime.now().strftime("%d.%m.%Y %H:%M")
+            }
+            self.add_history_record(record)
+            self.refresh_history()
+
             message = f"Установлено: {result['completed']} из {result['total']} файлов."
             if result["failures"]:
-                details = "\n".join(result["failures"][:8])
+                details = "\n".join(result["failures"][:10])
                 QMessageBox.warning(self, "Установка завершена с ошибками", f"{message}\n\n{details}")
                 self.main_status.setText(f"{message} Ошибок: {len(result['failures'])}")
             else:
@@ -1011,9 +1716,58 @@ class MainWindow(QMainWindow):
 
         def failure(message):
             self.install_button.setEnabled(True)
-            self.tree_refresh.setEnabled(True)
+            self.repo_refresh.setEnabled(True)
             self.install_progress.hide()
             self.main_status.setText(message)
             QMessageBox.critical(self, "Ошибка установки", message)
 
-        self._run_async(task, success, failure, update_progress)
+        self._run_async(task, success, failure, progress)
+
+    def add_history_record(self, record):
+        try:
+            records = json.loads(self.settings.value("install_history", "[]"))
+            if not isinstance(records, list):
+                records = []
+        except (TypeError, ValueError):
+            records = []
+        records.insert(0, record)
+        self.settings.setValue("install_history", json.dumps(records[:50], ensure_ascii=False))
+
+    def refresh_history(self):
+        if not hasattr(self, "history_list"):
+            return
+        self.history_list.clear()
+        try:
+            records = json.loads(self.settings.value("install_history", "[]"))
+            if not isinstance(records, list):
+                records = []
+        except (TypeError, ValueError):
+            records = []
+
+        if not records:
+            self.history_list.addItem("История установок пока пуста.")
+            return
+
+        for record in records:
+            status = f"{record.get('completed', 0)}/{record.get('total', 0)} файлов"
+            text = f"{record.get('repository', 'Репозиторий')}\n{record.get('date', '')}  ·  {status}  ·  {record.get('branch', 'main')}"
+            item = QListWidgetItem(text)
+            item.setIcon(icon("history", "#3fb950", 16))
+            item.setSizeHint(QSize(500, 57))
+            self.history_list.addItem(item)
+
+    def clear_history(self):
+        answer = QMessageBox.question(
+            self,
+            "Очистить историю",
+            "Удалить историю установок на этом компьютере?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.settings.setValue("install_history", "[]")
+            self.refresh_history()
+
+    def closeEvent(self, event):
+        self.login_timer.stop()
+        super().closeEvent(event)
