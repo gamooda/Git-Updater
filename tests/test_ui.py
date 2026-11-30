@@ -18,7 +18,7 @@ class DesktopInterfaceTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_application_svg_icons_render(self):
-        for name in ("branch", "repo", "folder", "file", "download", "history", "settings", "github"):
+        for name in ("branch", "repo", "folder", "file", "download", "history", "settings", "github", "channels", "followers", "events", "copy"):
             self.assertFalse(icon(name).isNull(), name)
 
     def test_main_window_has_full_navigation(self):
@@ -27,6 +27,9 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertEqual(len(window.nav_buttons), 3)
         self.assertEqual(window.windowTitle(), "Git-Updater")
         self.assertIsNotNone(window.welcome_overlay.parent())
+        self.assertTrue(hasattr(window.title_bar, "search"))
+        self.assertFalse(hasattr(window.title_bar, "status"))
+        self.assertEqual(window.sidebar.width(), 238)
         window.close()
 
     def test_repository_tree_folder_selection(self):
