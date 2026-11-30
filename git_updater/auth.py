@@ -24,7 +24,7 @@ class GitHubAuth:
     def available(self):
         return bool(self.executable())
 
-    def _run(self, arguments, timeout=15):
+    def _run(self, arguments, timeout=15, input_text=None):
         executable = self.executable()
         if not executable:
             raise RuntimeError("GitHub CLI не найден. Используй готовую сборку Git-Updater.")
@@ -40,6 +40,7 @@ class GitHubAuth:
         result = subprocess.run(
             [executable, *arguments],
             capture_output=True,
+            input=input_text,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -79,7 +80,8 @@ class GitHubAuth:
             "github.com",
             "--git-protocol",
             "https",
-            "--web"
+            "--web",
+            "--clipboard"
         ]
 
         if os.name == "nt":
@@ -91,4 +93,4 @@ class GitHubAuth:
         arguments = ["auth", "logout", "--hostname", "github.com"]
         if username:
             arguments.extend(["--user", username])
-        self._run(arguments, timeout=30)
+        self._run(arguments, timeout=30, input_text="y\n")
