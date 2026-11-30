@@ -727,6 +727,8 @@ class MainWindow(QMainWindow):
 
         self.welcome_overlay = self._build_welcome_overlay(shell)
         self.welcome_overlay.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.welcome_overlay.setGeometry(shell.rect())
+        self.welcome_overlay.show()
         self.welcome_overlay.raise_()
 
         grip_row = QHBoxLayout()
