@@ -48,6 +48,48 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertEqual(selected, ["addons/ash_pistol/lua/weapons/weapon_ash_pistol.lua"])
         window.close()
 
+    def test_single_file_selection_does_not_select_siblings(self):
+        window = MainWindow()
+        window.tree_loaded([
+            {"path": "addons", "type": "tree"},
+            {"path": "addons/example", "type": "tree"},
+            {"path": "addons/example/lua", "type": "tree"},
+            {"path": "addons/example/lua/one.lua", "type": "blob", "size": 20},
+            {"path": "addons/example/lua/two.lua", "type": "blob", "size": 30}
+        ])
+
+        def find(parent, path):
+            for index in range(parent.childCount()):
+                child = parent.child(index)
+                if child.data(0, Qt.ItemDataRole.UserRole) == path:
+                    return child
+                found = find(child, path)
+                if found is not None:
+                    return found
+            return None
+
+        file_item = find(window.tree.invisibleRootItem(), "addons/example/lua/one.lua")
+        file_item.setCheckState(0, Qt.CheckState.Checked)
+        self.assertEqual(window.selected_file_paths(), ["addons/example/lua/one.lua"])
+        window.close()
+
+    def test_folder_selection_can_exclude_one_file(self):
+        window = MainWindow()
+        window.tree_loaded([
+            {"path": "addons", "type": "tree"},
+            {"path": "addons/example", "type": "tree"},
+            {"path": "addons/example/one.lua", "type": "blob", "size": 20},
+            {"path": "addons/example/two.lua", "type": "blob", "size": 30}
+        ])
+        root = window.tree.topLevelItem(0)
+        root.setCheckState(0, Qt.CheckState.Checked)
+        folder = root.child(0)
+        first = folder.child(0)
+        first.setCheckState(0, Qt.CheckState.Unchecked)
+        self.assertEqual(window.selected_file_paths(), ["addons/example/two.lua"])
+        self.assertEqual(root.checkState(0), Qt.CheckState.PartiallyChecked)
+        window.close()
+
     def test_saved_install_directory_is_reflected(self):
         window = MainWindow()
         with tempfile.TemporaryDirectory() as directory:
