@@ -1336,17 +1336,17 @@ class MainWindow(QMainWindow):
 
         path = Path(selected).expanduser().resolve()
         if path.name.lower() != "addons":
-            answer = QMessageBox.question(
-                self,
+            self._show_confirm(
                 "Проверка папки",
                 "Выбрана папка не с названием addons. Использовать её как папку установки?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No
+                lambda: self._set_addons_path(path),
+                "Использовать",
             )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
+            return
+        self._set_addons_path(path)
 
-        self.addons_path = str(path)
+    def _set_addons_path(self, path):
+        self.addons_path = str(Path(path).expanduser().resolve())
         self.settings.setValue("addons_path", self.addons_path)
         self._update_path_labels()
         self.main_status.setText(f"Папка установки: {self.addons_path}")
@@ -1377,16 +1377,14 @@ class MainWindow(QMainWindow):
 
     def start_login(self):
         if self.login_process is not None and self.login_process.state() == QProcess.ProcessState.Running:
-            if self.login_dialog:
-                self.login_dialog.show()
-                self.login_dialog.raise_()
-                self.login_dialog.activateWindow()
+            self.modal_overlay.show()
+            self.modal_overlay.raise_()
             return
 
         try:
             executable, arguments = self.auth.login_command()
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-            QMessageBox.critical(self, "Ошибка авторизации", str(error))
+            self._show_notice("Ошибка авторизации", str(error))
             return
 
         self.login_output = ""
@@ -1400,18 +1398,34 @@ class MainWindow(QMainWindow):
         self.login_process.finished.connect(self._login_process_finished)
         self.login_process.errorOccurred.connect(self.login_process_error)
 
-        self.login_dialog = GitHubLoginDialog(self)
-        self.login_dialog.rejected.connect(self.cancel_login)
-        self.login_dialog.show()
-
         self.welcome_login_button.setEnabled(False)
         self.welcome_login_button.setText("Ожидание подтверждения...")
         self.settings_login_button.setEnabled(False)
         self.welcome_account_label.setText("Подтверди вход на странице GitHub.")
         self.welcome_status.setText("Открываю безопасное подключение GitHub...")
-        self.login_dialog.set_status("Открываю страницу подтверждения и запрашиваю код...")
+
+        self._show_modal(
+            "Подключение GitHub",
+            "Код появится ниже. Он будет скопирован автоматически. Введи его на официальной странице GitHub.",
+            [
+                ("Скопировать код", self.copy_login_code, "primaryButton", "copy"),
+                ("Открыть GitHub", self.open_login_page, "softButton", "external"),
+                ("Отмена", self.cancel_login, "flatButton", "close"),
+            ],
+        )
+        self.modal_code_label.setText("ОЖИДАНИЕ КОДА")
+        self.modal_code_label.show()
+        self.modal_status_label.setText("Запрашиваю код подтверждения...")
+        self.modal_status_label.show()
         self.login_process.start()
         self.login_timer.start()
+
+    def open_login_page(self):
+        opened = QDesktopServices.openUrl(QUrl("https://github.com/login/device"))
+        if self.login_code:
+            self.modal_status_label.setText("Введи скопированный код на странице GitHub.")
+        elif not opened:
+            self.modal_status_label.setText("Не удалось открыть браузер. Перейди на github.com/login/device вручную.")
 
     def _read_login_output(self):
         if self.login_process is None:
@@ -1420,33 +1434,35 @@ class MainWindow(QMainWindow):
         if not data:
             return
         self.login_output += data.decode("utf-8", "replace")
-        match = re.search(r"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b", self.login_output, re.IGNORECASE)
+        match = re.search(r"\\b[A-Z0-9]{4}-[A-Z0-9]{4}\\b", self.login_output, re.IGNORECASE)
         if match:
             self.login_code = match.group(0).upper()
             QApplication.clipboard().setText(self.login_code)
+            self.modal_code_label.setText(self.login_code)
+            self.modal_code_label.show()
+            self.modal_status_label.setText("Код скопирован. Подтверди вход в браузере.")
+            self.modal_status_label.show()
             if not self.login_browser_opened:
                 self.login_browser_opened = True
-                opened = QDesktopServices.openUrl(QUrl("https://github.com/login/device"))
-                if not opened and self.login_dialog:
-                    self.login_dialog.set_status("Код скопирован. Нажми «Открыть GitHub», чтобы продолжить.")
-            if self.login_dialog:
-                self.login_dialog.set_code(self.login_code)
-        elif self.login_dialog and "github.com/login/device" in self.login_output.lower():
-            self.login_dialog.set_status("Страница GitHub открыта. Ожидаю код подтверждения...")
+                self.open_login_page()
+        elif "github.com/login/device" in self.login_output.lower():
+            self.modal_status_label.setText("Открываю страницу подтверждения GitHub...")
+            self.modal_status_label.show()
 
     def copy_login_code(self):
         if self.login_code:
             QApplication.clipboard().setText(self.login_code)
-            if self.login_dialog:
-                self.login_dialog.set_status("Код скопирован. Введи его на странице GitHub.")
+            self.modal_status_label.setText("Код скопирован. Введи его на странице GitHub.")
+            self.modal_status_label.show()
 
     def _login_process_finished(self, exit_code, exit_status):
         self._read_login_output()
         QTimer.singleShot(250, self.check_login_status)
 
     def login_process_error(self, error):
-        if self.login_dialog:
-            self.login_dialog.set_status(self.login_process.errorString() if self.login_process else "Не удалось запустить GitHub CLI.")
+        message = self.login_process.errorString() if self.login_process else "Не удалось запустить GitHub CLI."
+        self.modal_status_label.setText(message)
+        self.modal_status_label.show()
 
     def cancel_login(self):
         self.login_timer.stop()
@@ -1455,7 +1471,7 @@ class MainWindow(QMainWindow):
         if process is not None and process.state() == QProcess.ProcessState.Running:
             process.terminate()
             QTimer.singleShot(1200, lambda: process.kill() if process.state() == QProcess.ProcessState.Running else None)
-        self.login_dialog = None
+        self._hide_modal()
         self.welcome_login_button.setEnabled(True)
         self.welcome_login_button.setText("Подключить GitHub")
         self.settings_login_button.setEnabled(True)
@@ -1465,10 +1481,7 @@ class MainWindow(QMainWindow):
     def check_login_status(self):
         if self.auth.is_authenticated():
             self.login_timer.stop()
-            dialog = self.login_dialog
-            self.login_dialog = None
-            if dialog:
-                dialog.accept()
+            self._hide_modal()
             process = self.login_process
             self.login_process = None
             if process is not None and process.state() == QProcess.ProcessState.Running:
@@ -1486,9 +1499,11 @@ class MainWindow(QMainWindow):
             self.welcome_login_button.setText("Повторить подключение")
             self.settings_login_button.setEnabled(True)
             self.welcome_account_label.setText("Авторизация не завершена")
-            if self.login_dialog:
-                output = re.sub(r"\x1b\[[0-9;]*m", "", self.login_output).strip()
-                self.login_dialog.set_status(output[-420:] if output else "GitHub CLI завершил вход без подтверждения. Попробуй ещё раз.")
+            output = re.sub(r"\\x1b\\[[0-9;]*m", "", self.login_output).strip()
+            self.modal_status_label.setText(
+                output[-420:] if output else "GitHub CLI завершил вход без подтверждения. Попробуй ещё раз."
+            )
+            self.modal_status_label.show()
 
     def _run_async(self, function, on_success, on_failure, on_progress=None):
         worker = Worker(function)
@@ -1588,38 +1603,68 @@ class MainWindow(QMainWindow):
             self.show_tutorial()
 
     def show_tutorial(self):
-        dialog = TutorialDialog(self)
-        dialog.exec()
+        self.tutorial_index = 0
+        self._render_tutorial()
+
+    def _render_tutorial(self):
+        steps = (
+            ("01 / 03", "Подключи GitHub", "Войди через официальный браузерный сценарий. Список доступных репозиториев появится автоматически."),
+            ("02 / 03", "Выбери репозиторий", "Открой нужный проект, раскрой папки и отмечай только те файлы, которые требуется установить."),
+            ("03 / 03", "Установи файлы", "Git-Updater загрузит только отмеченные файлы в папку addons. Существующие файлы будут заменены."),
+        )
+        marker, title, description = steps[self.tutorial_index]
+        actions = []
+        if self.tutorial_index > 0:
+            actions.append(("Назад", self._previous_tutorial_step, "flatButton", "chevron"))
+        actions.append(("Пропустить", self._finish_tutorial, "flatButton", "close"))
+        actions.append(("Готово" if self.tutorial_index == len(steps) - 1 else "Далее", self._next_tutorial_step, "primaryButton", "chevron"))
+        self._show_modal(title, description, actions)
+        self.modal_step_label.setText(marker)
+        self.modal_step_label.show()
+
+    def _previous_tutorial_step(self):
+        self.tutorial_index = max(0, self.tutorial_index - 1)
+        self._render_tutorial()
+
+    def _next_tutorial_step(self):
+        if self.tutorial_index < 2:
+            self.tutorial_index += 1
+            self._render_tutorial()
+            return
+        self._finish_tutorial()
+
+    def _finish_tutorial(self):
         self.settings.setValue("tutorial_seen", True)
+        self._hide_modal()
 
     def disconnect_github(self):
         if not self.user_info:
             return
-        answer = QMessageBox.question(
-            self,
+        self._show_confirm(
             "Отключить GitHub",
             "Завершить сохранённую авторизацию GitHub на этом компьютере?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            self._disconnect_github_confirmed,
+            "Отключить",
         )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
+
+    def _disconnect_github_confirmed(self):
         try:
-            self.auth.logout(self.user_info.get("login"))
+            self.auth.logout(self.user_info.get("login") if self.user_info else None)
         except (RuntimeError, subprocess.SubprocessError, OSError) as error:
-            QMessageBox.warning(self, "Ошибка отключения", str(error))
+            self._show_notice("Ошибка отключения", str(error))
             return
 
         self.github = None
         self.user_info = None
         self.repositories = []
         self.selected_repository = None
+        self.selected_files.clear()
         self.repo_list.clear()
         self.tree.clear()
         self.sidebar_avatar.setPixmap(avatar_pixmap(b"", 34))
         self.set_status(False)
-        self.sidebar_username.setText("GitHub не подключён")
-        self.sidebar_account_detail.setText("Авторизация не выполнена")
+        self.sidebar_username.setText("Гость")
+        self.sidebar_account_detail.setText("Не подключён")
         self.settings_account.setText("Не подключён")
         self.settings_login_button.setEnabled(True)
         self.settings_logout_button.setEnabled(False)
@@ -1627,6 +1672,7 @@ class MainWindow(QMainWindow):
         self.welcome_login_button.setText("Подключить GitHub")
         self.welcome_overlay.show()
         self._update_onboarding_state()
+        self.update_selection_count()
 
     def populate_repositories(self):
         self.repo_list.blockSignals(True)
