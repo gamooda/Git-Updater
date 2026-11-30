@@ -24,7 +24,7 @@ def box(values):
 draw.rounded_rectangle(box((8, 8, 248, 248)), radius=point(57), fill="#0d1117", outline="#30363d", width=point(5))
 line = "#e6edf3"
 green = "#3fb950"
-draw.line([box((89, 67, 89, 189))[:2], box((89, 126, 165, 75))[:2]], fill=line, width=point(17), joint="curve")
+draw.line([(point(89), point(67)), (point(89), point(189))], fill=line, width=point(17))\ndraw.line([(point(89), point(126)), (point(165), point(75))], fill=line, width=point(17))
 draw.ellipse(box((67, 45, 111, 89)), fill=green, outline="#0d1117", width=point(5))
 draw.ellipse(box((67, 167, 111, 211)), fill=line, outline="#0d1117", width=point(5))
 draw.ellipse(box((143, 53, 187, 97)), fill=green, outline="#0d1117", width=point(5))
