@@ -12,12 +12,12 @@ class GitHubAPI:
             raise ValueError("Не получен токен GitHub.")
         self.token = token
 
-    def _request(self, url, binary=False):
+    def _request(self, url, binary=False, accept=None):
         request = Request(
             url,
             headers={
                 "Authorization": f"Bearer {self.token}",
-                "Accept": "application/vnd.github+json",
+                "Accept": accept or "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
                 "User-Agent": "Git-Updater"
             }
@@ -76,11 +76,10 @@ class GitHubAPI:
         return result.get("tree", [])
 
     def download_file(self, full_name, branch, path):
-        owner, repository = full_name.split("/", 1)
         encoded_branch = quote(branch, safe="")
         encoded_path = quote(path, safe="/")
-        url = f"https://raw.githubusercontent.com/{owner}/{repository}/{encoded_branch}/{encoded_path}"
-        return self._request(url, binary=True)
+        url = f"{self.API_ROOT}/repos/{full_name}/contents/{encoded_path}?ref={encoded_branch}"
+        return self._request(url, binary=True, accept="application/vnd.github.raw+json")
 
     def avatar(self, url):
         request = Request(url, headers={"User-Agent": "Git-Updater"})
