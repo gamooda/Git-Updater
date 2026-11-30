@@ -90,6 +90,14 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertEqual(root.checkState(0), Qt.CheckState.PartiallyChecked)
         window.close()
 
+    def test_folder_browser_is_inside_main_window(self):
+        window = MainWindow()
+        self.assertTrue(hasattr(window, "folder_tree"))
+        self.assertIs(window.folder_browser_panel.window(), window)
+        self.assertIs(window.modal_overlay.window(), window)
+        self.assertFalse(window.folder_browser_panel.isVisible())
+        window.close()
+
     def test_saved_install_directory_is_reflected(self):
         window = MainWindow()
         with tempfile.TemporaryDirectory() as directory:
