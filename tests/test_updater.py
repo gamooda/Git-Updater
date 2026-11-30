@@ -2,6 +2,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from git_updater.updater import check_latest_release, download_update, version_tuple
@@ -66,7 +67,7 @@ class UpdaterTests(unittest.TestCase):
         digest = hashlib.sha256(content).hexdigest()
         response = FakeResponse(content, {"Content-Length": str(len(content))})
         with tempfile.TemporaryDirectory() as directory:
-            with unittest.mock.patch("tempfile.tempdir", directory):
+            with mock.patch("tempfile.tempdir", directory), mock.patch("urllib.request.urlopen", return_value=response):
                 path = Path(download_update(
                     "https://github.com/gamooda/Git-Updater/releases/download/v0.2.0/Git-Updater.exe",
                     "sha256:" + digest,
@@ -79,7 +80,7 @@ class UpdaterTests(unittest.TestCase):
     def test_download_rejects_bad_checksum(self):
         content = b"MZ" + b"x" * 2048
         response = FakeResponse(content, {"Content-Length": str(len(content))})
-        with unittest.mock.patch("urllib.request.urlopen", return_value=response):
+        with mock.patch("urllib.request.urlopen", return_value=response):
             with self.assertRaises(RuntimeError):
                 download_update(
                     "https://github.com/gamooda/Git-Updater/releases/download/v0.2.0/Git-Updater.exe",
