@@ -15,7 +15,7 @@ USER_AGENT = "Git-Updater-Updater"
 
 
 def version_tuple(value):
-    numbers = [int(item) for item in re.findall(r"\\d+", str(value or ""))[:4]]
+    numbers = [int(item) for item in re.findall(r"\d+", str(value or ""))[:4]]
     return tuple((numbers + [0, 0, 0, 0])[:4])
 
 
