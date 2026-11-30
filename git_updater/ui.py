@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QDesktopServices
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -481,7 +481,7 @@ def avatar_pixmap(data, size=34):
     result.fill(Qt.GlobalColor.transparent)
     painter = QPainter(result)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    path = __import__("PySide6.QtGui", fromlist=["QPainterPath"]).QPainterPath()
+    path = QPainterPath()
     path.addEllipse(0, 0, size, size)
     painter.setClipPath(path)
     painter.drawPixmap(0, 0, source)
@@ -718,9 +718,19 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.history_page)
         self.pages.addWidget(self.settings_page)
         body.addWidget(self.pages, 1)
+        self.navigate(0)
 
         self.welcome_overlay = self._build_welcome_overlay(shell)
+        self.welcome_overlay.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.welcome_overlay.raise_()
+
+        grip_row = QHBoxLayout()
+        grip_row.setContentsMargins(0, 0, 2, 1)
+        grip_row.addStretch(1)
+        grip = QSizeGrip(shell)
+        grip.setFixedSize(14, 14)
+        grip_row.addWidget(grip)
+        outer.addLayout(grip_row)
 
     def _build_sidebar(self):
         sidebar = QFrame()
