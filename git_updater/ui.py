@@ -1329,7 +1329,7 @@ class MainWindow(QMainWindow):
         if not data:
             return
         self.login_output += data.decode("utf-8", "replace")
-        match = re.search(r"\\b[A-Z0-9]{4}-[A-Z0-9]{4}\\b", self.login_output, re.IGNORECASE)
+        match = re.search(r"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b", self.login_output, re.IGNORECASE)
         if match:
             self.login_code = match.group(0).upper()
             QApplication.clipboard().setText(self.login_code)
@@ -1391,7 +1391,7 @@ class MainWindow(QMainWindow):
             self.settings_login_button.setEnabled(True)
             self.welcome_account_label.setText("Авторизация не завершена")
             if self.login_dialog:
-                output = re.sub(r"\\x1b\\[[0-9;]*m", "", self.login_output).strip()
+                output = re.sub(r"\x1b\[[0-9;]*m", "", self.login_output).strip()
                 self.login_dialog.set_status(output[-420:] if output else "GitHub CLI завершил вход без подтверждения. Попробуй ещё раз.")
 
     def _run_async(self, function, on_success, on_failure, on_progress=None):
