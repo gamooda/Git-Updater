@@ -48,6 +48,20 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller pillow
 
+      - name: Download UPX
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/upx/upx/releases/latest" -Headers @{ "User-Agent" = "Git-Updater-Build" }
+          $asset = $release.assets | Where-Object { $_.name -match "win64\.zip$" } | Select-Object -First 1
+          if (-not $asset) { throw "Windows x64 UPX archive was not found." }
+          New-Item -ItemType Directory -Force -Path "tools/upx" | Out-Null
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "upx.zip"
+          Expand-Archive -Path "upx.zip" -DestinationPath "tools/upx-extracted" -Force
+          $upx = Get-ChildItem -Path "tools/upx-extracted" -Filter "upx.exe" -Recurse | Select-Object -First 1
+          if (-not $upx) { throw "upx.exe was not found in the downloaded archive." }
+          Copy-Item $upx.FullName "tools/upx/upx.exe"
+          & "tools/upx/upx.exe" --version
+
       - name: Generate application icon
         run: python build_icon.py
 
@@ -61,7 +75,7 @@ jobs:
       - name: Build executable
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name Git-Updater --icon "assets/app.ico" --add-data "assets/app.ico;assets" --add-data "assets/app.png;assets" --add-binary "vendor/gh/gh.exe;vendor/gh" main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --optimize 2 --upx-dir "tools/upx" --exclude-module PySide6.QtNetwork --exclude-module PySide6.QtSql --exclude-module PySide6.QtTest --exclude-module PySide6.QtPrintSupport --exclude-module PySide6.QtOpenGL --exclude-module PySide6.QtConcurrent --exclude-module PySide6.QtDBus --name Git-Updater --icon "assets/app.ico" --add-data "assets/app.ico;assets" --add-data "assets/app.png;assets" --add-binary "vendor/gh/gh.exe;vendor/gh" main.py
           Copy-Item "vendor/gh/LICENSE-GITHUB-CLI.txt" "dist/LICENSE-GITHUB-CLI.txt"
 
       - name: Create archive
