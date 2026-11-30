@@ -171,7 +171,7 @@ QPushButton#navButton:checked {
     background: #12251a;
     border-color: #238636;
 }
-QPushButton#windowControl {
+QPushButton#windowControl, QPushButton#windowClose {
     color: #8b949e;
     background: transparent;
     border: 0;
@@ -1182,6 +1182,7 @@ class MainWindow(QMainWindow):
         self.welcome_path_label.setText(display)
         self.settings_path.setText(self.addons_path)
         self._update_onboarding_state()
+        self.update_selection_count()
 
     def choose_addons_folder(self):
         start = self.addons_path or str(Path.home())
