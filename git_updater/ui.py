@@ -395,9 +395,6 @@ QProgressBar::chunk {
     background: #2ea043;
     border-radius: 3px;
 }
-QDialog {
-    background: #0d1117;
-}
 QFrame#dialogCard {
     background: #161b22;
     border: 1px solid #30363d;
@@ -1860,6 +1857,7 @@ class MainWindow(QMainWindow):
 
     def select_repository(self, repository):
         self.selected_repository = repository
+        self.selected_files.clear()
         self.repo_title.setText(repository.get("full_name", "Репозиторий"))
         self.repo_description.setText(repository.get("description") or "Нет описания")
         self.branch_badge.setText(f"BRANCH · {repository.get('default_branch') or 'main'}")
@@ -1867,6 +1865,7 @@ class MainWindow(QMainWindow):
         self.tree_entries = []
         self.tree_entry_map = {}
         self.install_button.setEnabled(False)
+        self.update_selection_count()
         self.selection_count.setText("Загружаю содержимое...")
         self.selection_detail.setText("Получаю дерево файлов из GitHub")
         self.main_status.setText(f"Загружаю {repository.get('full_name')}...")
@@ -1960,7 +1959,7 @@ class MainWindow(QMainWindow):
 
         path = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
         is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
-        checked = item.checkState(0) == Qt.CheckState.Checked
+        checked = item.checkState(0) != Qt.CheckState.Unchecked
 
         if is_folder:
             descendants = self._descendant_file_paths(item)
