@@ -1,9 +1,10 @@
 import json
+import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint
+from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QProcess
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
@@ -62,7 +63,17 @@ QFrame#titleBar {
 QLabel#brandIcon {
     background: #238636;
     border: 1px solid #2ea043;
-    border-radius: 8px;
+    border-radius: 13px;
+}
+QLineEdit#titleSearch {
+    color: #e6edf3;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 7px;
+    padding: 5px 10px;
+}
+QLineEdit#titleSearch:focus {
+    border-color: #2f81f7;
 }
 QLabel#brandTitle {
     color: #f0f6fc;
@@ -156,8 +167,8 @@ QPushButton#navButton {
     background: transparent;
     border: 1px solid transparent;
     color: #8b949e;
-    border-radius: 7px;
-    padding: 9px 10px;
+    border-radius: 9px;
+    padding: 10px 12px;
     min-height: 22px;
     font-weight: 650;
 }
@@ -170,6 +181,7 @@ QPushButton#navButton:checked {
     color: #7ee787;
     background: #12251a;
     border-color: #238636;
+    border-left: 3px solid #2ea043;
 }
 QPushButton#windowControl, QPushButton#windowClose {
     color: #8b949e;
@@ -215,6 +227,9 @@ QLabel#accountName {
 QLabel#accountDetail {
     color: #6e7681;
     font-size: 9px;
+}
+QLabel#accountDetail[connected="true"] {
+    color: #3fb950;
 }
 QLabel#pageTitle {
     color: #f0f6fc;
@@ -429,6 +444,21 @@ QLabel#setupDetail {
     color: #8b949e;
     font-size: 10px;
 }
+QFrame#loginCard {
+    background: #161b22;
+    border: 1px solid #238636;
+    border-radius: 13px;
+}
+QLabel#loginCode {
+    color: #7ee787;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 9px;
+    font-family: "Consolas";
+    font-size: 25px;
+    font-weight: 800;
+    letter-spacing: 3px;
+}
 QFrame#tutorialCard {
     background: #161b22;
     border: 1px solid #238636;
@@ -512,36 +542,21 @@ class TitleBar(QFrame):
         self.window_ref = window
         self.drag_position = None
         self.setObjectName("titleBar")
-        self.setFixedHeight(48)
+        self.setFixedHeight(46)
 
         row = QHBoxLayout(self)
         row.setContentsMargins(14, 0, 8, 0)
         row.setSpacing(9)
 
-        mark = QLabel()
-        mark.setObjectName("brandIcon")
-        mark.setFixedSize(30, 30)
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setPixmap(pixmap("branch", "#ffffff", 19))
-        row.addWidget(mark)
-
-        title = label(APP_NAME, "brandTitle")
-        row.addWidget(title)
-        row.addWidget(label(f"v{APP_VERSION}", "brandVersion"))
+        self.search = QLineEdit()
+        self.search.setObjectName("titleSearch")
+        self.search.setPlaceholderText("⌕   Поиск репозиториев...")
+        self.search.setClearButtonEnabled(True)
+        self.search.setMaximumWidth(390)
+        self.search.setMinimumWidth(220)
+        self.search.setFixedHeight(29)
+        row.addWidget(self.search)
         row.addStretch(1)
-
-        self.status = label("●  НЕ ПОДКЛЮЧЕНО", "topStatus")
-        self.status.setProperty("connected", False)
-        row.addWidget(self.status)
-
-        self.user_avatar = QLabel()
-        self.user_avatar.setFixedSize(30, 30)
-        self.user_avatar.setPixmap(avatar_pixmap(b"", 30))
-        row.addWidget(self.user_avatar)
-
-        self.user_name = label("Гость", "topUser")
-        self.user_name.setMinimumWidth(54)
-        row.addWidget(self.user_name)
 
         self.minimize_button = button("", "windowControl", "minimize", "#8b949e", 15)
         self.minimize_button.setFixedSize(31, 29)
@@ -557,16 +572,6 @@ class TitleBar(QFrame):
         self.close_button.setFixedSize(31, 29)
         self.close_button.clicked.connect(window.close)
         row.addWidget(self.close_button)
-
-    def set_account(self, username, avatar):
-        self.user_name.setText(username or "Гость")
-        self.user_avatar.setPixmap(avatar_pixmap(avatar, 30))
-
-    def set_connected(self, connected, text=None):
-        self.status.setText(text or ("●  GITHUB ПОДКЛЮЧЁН" if connected else "●  НЕ ПОДКЛЮЧЕНО"))
-        self.status.setProperty("connected", bool(connected))
-        self.status.style().unpolish(self.status)
-        self.status.style().polish(self.status)
 
     def set_maximized(self, maximized):
         self.maximize_button.setIcon(icon("restore" if maximized else "maximize", "#8b949e", 14))
@@ -656,6 +661,70 @@ class TutorialDialog(QDialog):
             self.accept()
 
 
+
+
+class GitHubLoginDialog(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Подключение GitHub")
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setFixedWidth(470)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 12, 12, 12)
+
+        card = QFrame()
+        card.setObjectName("loginCard")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(24, 23, 24, 21)
+        box.setSpacing(13)
+
+        title = label("Подключение GitHub", "welcomeTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(title)
+
+        description = label("Открой страницу GitHub и введи код подтверждения. Пароль и токен вводить в приложение не нужно.", "welcomeText", True)
+        description.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(description)
+
+        self.code_label = label("ОЖИДАНИЕ КОДА", "loginCode")
+        self.code_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.code_label.setMinimumHeight(62)
+        box.addWidget(self.code_label)
+
+        self.status_label = label("Запускаю защищённую авторизацию...", "tinyMuted", True)
+        self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_label.setMinimumHeight(34)
+        box.addWidget(self.status_label)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+
+        self.copy_button = button("Скопировать код", "primaryButton", "copy", "#ffffff", 15)
+        self.copy_button.setEnabled(False)
+        self.copy_button.clicked.connect(parent.copy_login_code)
+        actions.addWidget(self.copy_button, 1)
+
+        open_button = button("Открыть GitHub", "softButton", "external", "#c9d1d9", 15)
+        open_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://github.com/login/device")))
+        actions.addWidget(open_button, 1)
+        box.addLayout(actions)
+
+        cancel_button = button("Отмена", "flatButton")
+        cancel_button.clicked.connect(self.reject)
+        box.addWidget(cancel_button, 0, Qt.AlignmentFlag.AlignCenter)
+
+        outer.addWidget(card)
+
+    def set_code(self, code):
+        self.code_label.setText(code)
+        self.copy_button.setEnabled(True)
+        self.status_label.setText("Код готов. Он скопирован в буфер обмена.")
+
+    def set_status(self, value):
+        self.status_label.setText(str(value or ""))
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -685,6 +754,10 @@ class MainWindow(QMainWindow):
         self._tree_update = False
         self._tutorial_pending = False
         self.addons_path = ""
+        self.login_process = None
+        self.login_output = ""
+        self.login_code = ""
+        self.login_dialog = None
 
         self.login_timer = QTimer(self)
         self.login_timer.setInterval(1200)
@@ -724,6 +797,7 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.settings_page)
         body.addWidget(self.pages, 1)
         self.navigate(0)
+        self.title_bar.search.textChanged.connect(self.filter_repositories)
 
         self.welcome_overlay = self._build_welcome_overlay(shell)
         self.welcome_overlay.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -742,30 +816,26 @@ class MainWindow(QMainWindow):
     def _build_sidebar(self):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(226)
+        sidebar.setFixedWidth(238)
 
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(11, 14, 11, 12)
+        layout.setContentsMargins(10, 12, 10, 12)
         layout.setSpacing(6)
-
-        brand_row = QHBoxLayout()
-        brand_row.setContentsMargins(4, 3, 4, 3)
-        brand_row.setSpacing(9)
 
         brand_icon = QLabel()
         brand_icon.setObjectName("brandIcon")
-        brand_icon.setFixedSize(35, 35)
+        brand_icon.setFixedSize(52, 52)
         brand_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        brand_icon.setPixmap(pixmap("branch", "#ffffff", 22))
-        brand_row.addWidget(brand_icon)
+        brand_icon.setPixmap(pixmap("github", "#ffffff", 31))
+        layout.addWidget(brand_icon, 0, Qt.AlignmentFlag.AlignHCenter)
 
-        brand_labels = QVBoxLayout()
-        brand_labels.setSpacing(0)
-        brand_labels.addWidget(label("GIT-UPDATER", "brandTitle"))
-        brand_labels.addWidget(label("REPOSITORY DEPLOYER", "brandVersion"))
-        brand_row.addLayout(brand_labels, 1)
-        layout.addLayout(brand_row)
-        layout.addSpacing(19)
+        brand_title = label("GIT-UPDATER", "brandTitle")
+        brand_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(brand_title)
+        brand_subtitle = label("REPOSITORY DEPLOYER", "brandVersion")
+        brand_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(brand_subtitle)
+        layout.addSpacing(12)
         layout.addWidget(label("РАБОЧЕЕ ПРОСТРАНСТВО", "sidebarCaption"))
 
         self.nav_buttons = []
@@ -776,9 +846,9 @@ class MainWindow(QMainWindow):
         ]
 
         for title, icon_name, index in nav_items:
-            item = button(title, "navButton", icon_name, "#8b949e", 17)
+            item = button(title, "navButton", icon_name, "#8b949e", 19)
             item.setCheckable(True)
-            item.setFixedHeight(41)
+            item.setFixedHeight(44)
             item.clicked.connect(lambda checked=False, value=index: self.navigate(value))
             layout.addWidget(item)
             self.nav_buttons.append(item)
@@ -805,8 +875,8 @@ class MainWindow(QMainWindow):
         account = QFrame()
         account.setObjectName("sidebarAccount")
         account_row = QHBoxLayout(account)
-        account_row.setContentsMargins(8, 8, 8, 8)
-        account_row.setSpacing(8)
+        account_row.setContentsMargins(7, 6, 7, 6)
+        account_row.setSpacing(7)
 
         self.sidebar_avatar = QLabel()
         self.sidebar_avatar.setFixedSize(34, 34)
@@ -815,8 +885,9 @@ class MainWindow(QMainWindow):
 
         account_text = QVBoxLayout()
         account_text.setSpacing(2)
-        self.sidebar_username = label("GitHub не подключён", "accountName")
-        self.sidebar_account_detail = label("Авторизация не выполнена", "accountDetail")
+        self.sidebar_username = label("Гость", "accountName")
+        self.sidebar_account_detail = label("Не подключён", "accountDetail")
+        self.sidebar_account_detail.setProperty("connected", False)
         account_text.addWidget(self.sidebar_username)
         account_text.addWidget(self.sidebar_account_detail)
         account_row.addLayout(account_text, 1)
@@ -859,12 +930,6 @@ class MainWindow(QMainWindow):
         self.repo_refresh.clicked.connect(self.refresh_repositories)
         top.addWidget(self.repo_refresh)
         repo_layout.addLayout(top)
-
-        self.repo_search = QLineEdit()
-        self.repo_search.setPlaceholderText("Поиск по репозиториям...")
-        self.repo_search.setClearButtonEnabled(True)
-        self.repo_search.textChanged.connect(self.filter_repositories)
-        repo_layout.addWidget(self.repo_search)
 
         self.repo_list = QListWidget()
         self.repo_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -1065,17 +1130,6 @@ class MainWindow(QMainWindow):
         box.setContentsMargins(25, 22, 25, 22)
         box.setSpacing(12)
 
-        brand_row = QHBoxLayout()
-        brand_row.addStretch(1)
-        mark = QLabel()
-        mark.setObjectName("brandIcon")
-        mark.setFixedSize(45, 45)
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setPixmap(pixmap("branch", "#ffffff", 27))
-        brand_row.addWidget(mark)
-        brand_row.addStretch(1)
-        box.addLayout(brand_row)
-
         title = label("Добро пожаловать в Git-Updater", "welcomeTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         box.addWidget(title)
@@ -1226,37 +1280,119 @@ class MainWindow(QMainWindow):
                 self.main_status.setText("Папка установки сохранена. Подключи GitHub.")
 
     def set_status(self, connected, text=None):
-        self.title_bar.set_connected(connected, text)
+        self.sidebar_account_detail.setText(text or ("Подключён" if connected else "Не подключён"))
+        self.sidebar_account_detail.setProperty("connected", bool(connected))
+        self.sidebar_account_detail.style().unpolish(self.sidebar_account_detail)
+        self.sidebar_account_detail.style().polish(self.sidebar_account_detail)
 
     def start_login(self):
+        if self.login_process is not None and self.login_process.state() == QProcess.ProcessState.Running:
+            if self.login_dialog:
+                self.login_dialog.show()
+                self.login_dialog.raise_()
+                self.login_dialog.activateWindow()
+            return
+
         try:
-            self.auth.start_login()
+            executable, arguments = self.auth.login_command()
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             QMessageBox.critical(self, "Ошибка авторизации", str(error))
             return
 
+        self.login_output = ""
+        self.login_code = ""
+        self.login_process = QProcess(self)
+        self.login_process.setProgram(executable)
+        self.login_process.setArguments(arguments)
+        self.login_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.login_process.readyReadStandardOutput.connect(self._read_login_output)
+        self.login_process.finished.connect(self._login_process_finished)
+        self.login_process.errorOccurred.connect(self.login_process_error)
+
+        self.login_dialog = GitHubLoginDialog(self)
+        self.login_dialog.rejected.connect(self.cancel_login)
+        self.login_dialog.show()
+
         self.welcome_login_button.setEnabled(False)
         self.welcome_login_button.setText("Ожидание подтверждения...")
         self.settings_login_button.setEnabled(False)
-        self.welcome_account_label.setText("Заверши вход в браузере и окне GitHub CLI.")
-        self.welcome_status.setText("Ожидаю подтверждения авторизации GitHub...")
+        self.welcome_account_label.setText("Подтверди вход на странице GitHub.")
+        self.welcome_status.setText("Открываю безопасное подключение GitHub...")
+        self.login_dialog.set_status("Открываю страницу подтверждения и запрашиваю код...")
+        self.login_process.start()
         self.login_timer.start()
+
+    def _read_login_output(self):
+        if self.login_process is None:
+            return
+        data = bytes(self.login_process.readAllStandardOutput())
+        if not data:
+            return
+        self.login_output += data.decode("utf-8", "replace")
+        match = re.search(r"\\b[A-Z0-9]{4}-[A-Z0-9]{4}\\b", self.login_output, re.IGNORECASE)
+        if match:
+            self.login_code = match.group(0).upper()
+            QApplication.clipboard().setText(self.login_code)
+            if self.login_dialog:
+                self.login_dialog.set_code(self.login_code)
+        elif self.login_dialog and "github.com/login/device" in self.login_output.lower():
+            self.login_dialog.set_status("Страница GitHub открыта. Ожидаю код подтверждения...")
+
+    def copy_login_code(self):
+        if self.login_code:
+            QApplication.clipboard().setText(self.login_code)
+            if self.login_dialog:
+                self.login_dialog.set_status("Код скопирован. Введи его на странице GitHub.")
+
+    def _login_process_finished(self, exit_code, exit_status):
+        self._read_login_output()
+        QTimer.singleShot(250, self.check_login_status)
+
+    def login_process_error(self, error):
+        if self.login_dialog:
+            self.login_dialog.set_status(self.login_process.errorString() if self.login_process else "Не удалось запустить GitHub CLI.")
+
+    def cancel_login(self):
+        self.login_timer.stop()
+        process = self.login_process
+        self.login_process = None
+        if process is not None and process.state() == QProcess.ProcessState.Running:
+            process.terminate()
+            QTimer.singleShot(1200, lambda: process.kill() if process.state() == QProcess.ProcessState.Running else None)
+        self.login_dialog = None
+        self.welcome_login_button.setEnabled(True)
+        self.welcome_login_button.setText("Подключить GitHub")
+        self.settings_login_button.setEnabled(True)
+        self.welcome_account_label.setText("Аккаунт не подключён")
+        self.welcome_status.setText("Подключение отменено.")
 
     def check_login_status(self):
         if self.auth.is_authenticated():
             self.login_timer.stop()
+            dialog = self.login_dialog
+            self.login_dialog = None
+            if dialog:
+                dialog.accept()
+            process = self.login_process
+            self.login_process = None
+            if process is not None and process.state() == QProcess.ProcessState.Running:
+                process.terminate()
+                QTimer.singleShot(1200, lambda: process.kill() if process.state() == QProcess.ProcessState.Running else None)
             self.welcome_status.setText("GitHub подключён. Загружаю профиль...")
             self.load_profile()
             return
 
-        process = self.auth.login_process
-        if process is not None and process.poll() is not None:
+        process = self.login_process
+        if process is not None and process.state() == QProcess.ProcessState.NotRunning:
+            self._read_login_output()
             self.login_timer.stop()
             self.welcome_login_button.setEnabled(True)
             self.welcome_login_button.setText("Повторить подключение")
             self.settings_login_button.setEnabled(True)
             self.welcome_account_label.setText("Авторизация не завершена")
-            self.welcome_status.setText("GitHub CLI завершил вход без авторизации. Попробуй ещё раз.")
+            if self.login_dialog:
+                output = re.sub(r"\\x1b\\[[0-9;]*m", "", self.login_output).strip()
+                self.login_dialog.set_status(output[-420:] if output else "GitHub CLI завершил вход без подтверждения. Попробуй ещё раз.")
 
     def _run_async(self, function, on_success, on_failure, on_progress=None):
         worker = Worker(function)
@@ -1305,7 +1441,6 @@ class MainWindow(QMainWindow):
         self.avatar_data = result["avatar"]
         username = self.user_info.get("login", "GitHub")
 
-        self.title_bar.set_account(username, self.avatar_data)
         self.sidebar_avatar.setPixmap(avatar_pixmap(self.avatar_data, 34))
         self.sidebar_username.setText(username)
         self.sidebar_account_detail.setText("Аккаунт подключён")
@@ -1385,9 +1520,8 @@ class MainWindow(QMainWindow):
         self.selected_repository = None
         self.repo_list.clear()
         self.tree.clear()
-        self.title_bar.set_account("Гость", b"")
-        self.title_bar.set_connected(False)
         self.sidebar_avatar.setPixmap(avatar_pixmap(b"", 34))
+        self.set_status(False)
         self.sidebar_username.setText("GitHub не подключён")
         self.sidebar_account_detail.setText("Авторизация не выполнена")
         self.settings_account.setText("Не подключён")
@@ -1418,7 +1552,7 @@ class MainWindow(QMainWindow):
 
         self.repo_list.blockSignals(False)
         self.repo_count.setText(str(len(self.repositories)))
-        self.filter_repositories(self.repo_search.text())
+        self.filter_repositories(self.title_bar.search.text())
 
     def filter_repositories(self, query):
         needle = query.strip().lower()
