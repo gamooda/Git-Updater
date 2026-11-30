@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QProgressBar,
+    QStyle,
     QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
@@ -853,10 +854,10 @@ class MainWindow(QMainWindow):
                     item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                     item.setCheckState(0, Qt.Unchecked)
                     if is_folder:
-                        item.setIcon(0, self.style().standardIcon(self.style().SP_DirIcon))
+                        item.setIcon(0, self.style().standardIcon(QStyle.SP_DirIcon))
                         folders.append(item)
                     else:
-                        item.setIcon(0, self.style().standardIcon(self.style().SP_FileIcon))
+                        item.setIcon(0, self.style().standardIcon(QStyle.SP_FileIcon))
                     nodes[current_path] = (item, is_folder)
 
                 parent_item = item
