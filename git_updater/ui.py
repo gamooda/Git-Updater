@@ -1434,7 +1434,7 @@ class MainWindow(QMainWindow):
         if not data:
             return
         self.login_output += data.decode("utf-8", "replace")
-        match = re.search(r"\\b[A-Z0-9]{4}-[A-Z0-9]{4}\\b", self.login_output, re.IGNORECASE)
+        match = re.search(r"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b", self.login_output, re.IGNORECASE)
         if match:
             self.login_code = match.group(0).upper()
             QApplication.clipboard().setText(self.login_code)
@@ -1499,11 +1499,135 @@ class MainWindow(QMainWindow):
             self.welcome_login_button.setText("Повторить подключение")
             self.settings_login_button.setEnabled(True)
             self.welcome_account_label.setText("Авторизация не завершена")
-            output = re.sub(r"\\x1b\\[[0-9;]*m", "", self.login_output).strip()
+            output = re.sub(r"\x1b\[[0-9;]*m", "", self.login_output).strip()
             self.modal_status_label.setText(
                 output[-420:] if output else "GitHub CLI завершил вход без подтверждения. Попробуй ещё раз."
             )
             self.modal_status_label.show()
+
+    def check_for_updates(self):
+        if self.update_phase in ("checking", "downloading"):
+            return
+        self.update_phase = "checking"
+        self.update_status_label.setText("Проверяю GitHub Releases...")
+        self.update_detail_label.setText("")
+        self.update_check_button.setEnabled(False)
+        self.update_action_button.setEnabled(False)
+
+        def task(progress):
+            return check_latest_release(APP_VERSION)
+
+        self._run_async(task, self.update_check_finished, self.update_check_failed)
+
+    def update_check_finished(self, result):
+        self.update_release = result
+        self.update_check_button.setEnabled(True)
+        self.update_version_label.setText("Установлена версия v" + APP_VERSION)
+        if result.get("update_available"):
+            version = str(result.get("latest_version") or "")
+            self.update_phase = "available"
+            self.update_status_label.setText("Доступна новая версия v" + version + ".")
+            self.update_detail_label.setText("Нажми «Скачать обновление». После проверки EXE появится кнопка перезапуска.")
+            self.update_action_button.setText("Скачать v" + version)
+            self.update_action_button.setEnabled(True)
+            self.title_bar.set_update_available(True, version)
+            self.main_status.setText("Доступно обновление Git-Updater v" + version)
+        else:
+            self.update_phase = "up_to_date"
+            self.update_status_label.setText("Установлена последняя версия v" + APP_VERSION + ".")
+            self.update_detail_label.setText(str(result.get("release_url") or ""))
+            self.update_action_button.setText("Нет обновлений")
+            self.update_action_button.setEnabled(False)
+            self.title_bar.set_update_available(False)
+            self.main_status.setText("Git-Updater обновлён.")
+
+    def update_check_failed(self, message):
+        self.update_phase = "error"
+        self.update_check_button.setEnabled(True)
+        self.update_action_button.setText("Повторить проверку")
+        self.update_action_button.setEnabled(False)
+        self.update_status_label.setText("Не удалось проверить обновления.")
+        self.update_detail_label.setText(str(message))
+        self.title_bar.set_update_available(False)
+
+    def open_update_panel(self):
+        self.navigate(2)
+        if self.update_phase == "idle":
+            self.check_for_updates()
+
+    def run_update_action(self):
+        if self.update_phase == "available":
+            self.download_app_update()
+        elif self.update_phase == "downloaded":
+            self.apply_app_update()
+
+    def download_app_update(self):
+        if not self.update_release or not self.update_release.get("asset_url"):
+            self.check_for_updates()
+            return
+        self.update_phase = "downloading"
+        self.update_action_button.setEnabled(False)
+        self.update_check_button.setEnabled(False)
+        self.update_action_button.setText("Скачивание...")
+        self.update_status_label.setText("Загружаю EXE с GitHub Releases...")
+        self.update_detail_label.setText("Проверяется целостность скачанного файла.")
+        self.update_progress.setRange(0, 100)
+        self.update_progress.setValue(0)
+        self.update_progress.show()
+
+        def task(progress):
+            return download_update(
+                self.update_release.get("asset_url", ""),
+                self.update_release.get("digest", ""),
+                progress,
+            )
+
+        def progress(current, total, status):
+            percent = int(current * 100 / total) if total else 0
+            self.update_progress.setValue(max(0, min(100, percent)))
+            total_text = ("%.1f МБ" % (total / 1048576)) if total else "размер неизвестен"
+            current_text = "%.1f МБ" % (current / 1048576)
+            self.update_detail_label.setText(f"{current_text} / {total_text} · {status}")
+
+        self._run_async(task, self.update_download_finished, self.update_download_failed, progress)
+
+    def update_download_finished(self, path):
+        self.update_file = str(path or "")
+        self.update_phase = "downloaded"
+        self.update_progress.setValue(100)
+        self.update_progress.hide()
+        self.update_check_button.setEnabled(True)
+        self.update_action_button.setText("Перезапустить и обновить")
+        self.update_action_button.setEnabled(True)
+        self.update_status_label.setText("Обновление скачано и проверено.")
+        self.update_detail_label.setText("Нажми «Перезапустить и обновить». Текущая версия сохранится в резервной копии на время замены.")
+
+    def update_download_failed(self, message):
+        self.update_phase = "error"
+        self.update_progress.hide()
+        self.update_check_button.setEnabled(True)
+        self.update_action_button.setText("Проверить снова")
+        self.update_action_button.setEnabled(False)
+        self.update_status_label.setText("Не удалось скачать обновление.")
+        self.update_detail_label.setText(str(message))
+
+    def apply_app_update(self):
+        if not self.update_file:
+            return
+        if not getattr(sys, "frozen", False):
+            self._show_notice("Обновление недоступно", "Автоматическая замена EXE доступна только в установленной Windows-сборке.")
+            return
+        try:
+            launch_update(self.update_file)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            self._show_notice("Ошибка обновления", str(error))
+            return
+        self.update_phase = "installing"
+        self.update_status_label.setText("Приложение перезапустится с новой версией.")
+        self.update_action_button.setEnabled(False)
+        self.update_action_button.setText("Перезапуск...")
+        self.title_bar.update_button.setEnabled(False)
+        QTimer.singleShot(500, QApplication.quit)
 
     def _run_async(self, function, on_success, on_failure, on_progress=None):
         worker = Worker(function)
@@ -2077,4 +2201,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.login_timer.stop()
+        process = self.login_process
+        self.login_process = None
+        if process is not None and process.state() == QProcess.ProcessState.Running:
+            process.terminate()
+            QTimer.singleShot(900, lambda: process.kill() if process.state() == QProcess.ProcessState.Running else None)
         super().closeEvent(event)
