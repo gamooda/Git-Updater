@@ -5,13 +5,14 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QProcess
+from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QProcess, QDir
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QFileDialog,
+    QComboBox,
+    QFileSystemModel,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
+    QTreeView,
     QVBoxLayout,
     QWidget
 )
@@ -440,6 +442,35 @@ QLabel#setupTitle {
 QLabel#setupDetail {
     color: #8b949e;
     font-size: 10px;
+}
+QFrame#folderBrowserPanel {
+    background: transparent;
+    border: 0;
+}
+QTreeView#folderTree {
+    color: #c9d1d9;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 7px;
+    padding: 5px;
+    outline: none;
+}
+QTreeView#folderTree::item {
+    height: 25px;
+}
+QTreeView#folderTree::item:hover {
+    background: #161b22;
+}
+QTreeView#folderTree::item:selected {
+    color: #ffffff;
+    background: #1f6feb33;
+}
+QComboBox#folderDrive {
+    color: #e6edf3;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 5px 8px;
 }
 QFrame#loginCard {
     background: #161b22;
@@ -1137,6 +1168,56 @@ class MainWindow(QMainWindow):
         self.modal_status_label.hide()
         box.addWidget(self.modal_status_label)
 
+        self.folder_browser_panel = QFrame()
+        self.folder_browser_panel.setObjectName("folderBrowserPanel")
+        folder_layout = QVBoxLayout(self.folder_browser_panel)
+        folder_layout.setContentsMargins(0, 0, 0, 0)
+        folder_layout.setSpacing(8)
+
+        drive_row = QHBoxLayout()
+        drive_row.setSpacing(8)
+        self.folder_drive_combo = QComboBox()
+        self.folder_drive_combo.setObjectName("folderDrive")
+        self.folder_drive_combo.setFixedHeight(31)
+        drive_row.addWidget(self.folder_drive_combo, 1)
+        self.folder_up_button = button("Вверх", "softButton", "chevron", "#c9d1d9", 14)
+        self.folder_up_button.setFixedHeight(31)
+        self.folder_up_button.clicked.connect(self._folder_go_up)
+        drive_row.addWidget(self.folder_up_button)
+        folder_layout.addLayout(drive_row)
+
+        self.folder_path_edit = QLineEdit()
+        self.folder_path_edit.setPlaceholderText("Путь к папке addons")
+        folder_layout.addWidget(self.folder_path_edit)
+
+        self.folder_model = QFileSystemModel(self)
+        self.folder_model.setFilter(
+            QDir.Filter.AllDirs
+            | QDir.Filter.Dirs
+            | QDir.Filter.NoDotAndDotDot
+        )
+        self.folder_model.setReadOnly(True)
+
+        self.folder_tree = QTreeView()
+        self.folder_tree.setObjectName("folderTree")
+        self.folder_tree.setModel(self.folder_model)
+        self.folder_tree.setHeaderHidden(True)
+        self.folder_tree.setSortingEnabled(True)
+        self.folder_tree.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        self.folder_tree.setMinimumHeight(250)
+        self.folder_tree.setMaximumHeight(340)
+        self.folder_tree.setColumnHidden(1, True)
+        self.folder_tree.setColumnHidden(2, True)
+        self.folder_tree.setColumnHidden(3, True)
+        self.folder_tree.clicked.connect(self._folder_tree_clicked)
+        self.folder_tree.doubleClicked.connect(self._folder_tree_double_clicked)
+        folder_layout.addWidget(self.folder_tree)
+
+        self.folder_browser_status = label("Выбери папку addons.", "tinyMuted", True)
+        folder_layout.addWidget(self.folder_browser_status)
+        self.folder_browser_panel.hide()
+        box.addWidget(self.folder_browser_panel)
+
         self.modal_actions = QHBoxLayout()
         self.modal_actions.setSpacing(8)
         box.addLayout(self.modal_actions)
@@ -1157,6 +1238,7 @@ class MainWindow(QMainWindow):
 
     def _show_modal(self, title, message, actions):
         self._clear_modal_actions()
+        self.folder_browser_panel.hide()
         self.modal_title_label.setText(str(title or ""))
         self.modal_message_label.setText(str(message or ""))
         self.modal_step_label.hide()
@@ -1328,11 +1410,88 @@ class MainWindow(QMainWindow):
 
     def choose_addons_folder(self):
         start = self.addons_path or str(Path.home())
-        selected = QFileDialog.getExistingDirectory(self, "Выбери папку Garry’s Mod addons", start)
-        if not selected:
-            return
+        self.folder_drive_combo.blockSignals(True)
+        self.folder_drive_combo.clear()
+        drives = QDir.drives()
+        for drive in drives:
+            drive_path = drive.absoluteFilePath()
+            self.folder_drive_combo.addItem(drive_path, drive_path)
 
-        path = Path(selected).expanduser().resolve()
+        current = Path(start).expanduser()
+        drive_root = current.anchor or QDir.rootPath()
+        drive_index = self.folder_drive_combo.findData(drive_root)
+        if drive_index < 0 and self.folder_drive_combo.count():
+            drive_index = 0
+        if drive_index >= 0:
+            self.folder_drive_combo.setCurrentIndex(drive_index)
+        self.folder_drive_combo.blockSignals(False)
+
+        self.folder_drive_combo.currentIndexChanged.connect(self._folder_drive_changed)
+        self._show_modal(
+            "Выбор папки установки",
+            "Перейди к папке Garry’s Mod addons. Можно выбрать папку в дереве или вставить путь вручную.",
+            [
+                ("Отмена", self._hide_modal, "flatButton", "close"),
+                ("Использовать папку", self._accept_folder_browser, "primaryButton", "check"),
+            ],
+        )
+        self.folder_browser_panel.show()
+        self._set_folder_browser_root(str(current if current.is_dir() else current.parent))
+        self.folder_browser_panel.show()
+
+    def _set_folder_browser_root(self, path):
+        directory = Path(path).expanduser()
+        if not directory.is_dir():
+            directory = directory.parent
+        if not directory.is_dir():
+            directory = Path.home()
+        resolved = str(directory.resolve())
+        self.folder_browser_current = resolved
+        self.folder_path_edit.setText(resolved)
+        index = self.folder_model.setRootPath(resolved)
+        self.folder_tree.setRootIndex(index)
+        self.folder_tree.expandToDepth(0)
+        drive_root = directory.anchor
+        drive_index = self.folder_drive_combo.findData(drive_root)
+        if drive_index >= 0 and self.folder_drive_combo.currentIndex() != drive_index:
+            self.folder_drive_combo.blockSignals(True)
+            self.folder_drive_combo.setCurrentIndex(drive_index)
+            self.folder_drive_combo.blockSignals(False)
+        self.folder_up_button.setEnabled(directory.parent != directory)
+        self.folder_browser_status.setText(resolved)
+
+    def _folder_drive_changed(self, index):
+        path = self.folder_drive_combo.itemData(index)
+        if path:
+            self._set_folder_browser_root(path)
+
+    def _folder_tree_clicked(self, index):
+        path = self.folder_model.filePath(index)
+        if path and Path(path).is_dir():
+            self.folder_path_edit.setText(str(Path(path).resolve()))
+
+    def _folder_tree_double_clicked(self, index):
+        path = self.folder_model.filePath(index)
+        if path and Path(path).is_dir():
+            self._set_folder_browser_root(path)
+
+    def _folder_go_up(self):
+        current = Path(self.folder_path_edit.text().strip() or self.folder_browser_current)
+        parent = current.parent
+        if parent != current and parent.is_dir():
+            self._set_folder_browser_root(str(parent))
+
+    def _accept_folder_browser(self):
+        raw_path = self.folder_path_edit.text().strip().strip('"')
+        if not raw_path:
+            self.folder_browser_status.setText("Укажи путь к существующей папке.")
+            return
+        path = Path(raw_path).expanduser()
+        if not path.is_dir():
+            self.folder_browser_status.setText("Папка не найдена. Проверь путь.")
+            return
+        path = path.resolve()
+        self._hide_modal()
         if path.name.lower() != "addons":
             self._show_confirm(
                 "Проверка папки",
