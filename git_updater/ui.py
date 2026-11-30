@@ -719,7 +719,7 @@ class GitHubLoginDialog(QDialog):
     def set_code(self, code):
         self.code_label.setText(code)
         self.copy_button.setEnabled(True)
-        self.status_label.setText("Код готов. Он скопирован в буфер обмена.")
+        self.status_label.setText("Код скопирован. Подтверди вход в открывшейся странице GitHub.")
 
     def set_status(self, value):
         self.status_label.setText(str(value or ""))
@@ -757,6 +757,7 @@ class MainWindow(QMainWindow):
         self.login_process = None
         self.login_output = ""
         self.login_code = ""
+        self.login_browser_opened = False
         self.login_dialog = None
 
         self.login_timer = QTimer(self)
@@ -1301,6 +1302,7 @@ class MainWindow(QMainWindow):
 
         self.login_output = ""
         self.login_code = ""
+        self.login_browser_opened = False
         self.login_process = QProcess(self)
         self.login_process.setProgram(executable)
         self.login_process.setArguments(arguments)
@@ -1333,6 +1335,11 @@ class MainWindow(QMainWindow):
         if match:
             self.login_code = match.group(0).upper()
             QApplication.clipboard().setText(self.login_code)
+            if not self.login_browser_opened:
+                self.login_browser_opened = True
+                opened = QDesktopServices.openUrl(QUrl("https://github.com/login/device"))
+                if not opened and self.login_dialog:
+                    self.login_dialog.set_status("Код скопирован. Нажми «Открыть GitHub», чтобы продолжить.")
             if self.login_dialog:
                 self.login_dialog.set_code(self.login_code)
         elif self.login_dialog and "github.com/login/device" in self.login_output.lower():
