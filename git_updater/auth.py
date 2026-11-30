@@ -70,13 +70,12 @@ class GitHubAuth:
     def token(self):
         return self._run(["auth", "token", "--hostname", "github.com"])
 
-    def start_login(self):
+    def login_command(self):
         executable = self.executable()
         if not executable:
             raise RuntimeError("GitHub CLI не найден. Запусти приложение из готовой сборки.")
 
         arguments = [
-            executable,
             "auth",
             "login",
             "--hostname",
@@ -84,18 +83,9 @@ class GitHubAuth:
             "--git-protocol",
             "https",
             "--web",
-            "--clipboard"
+            "--clipboard=false"
         ]
-
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-        self.login_process = subprocess.Popen(
-            arguments,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=creationflags
-        )
-        return self.login_process
+        return executable, arguments
 
     def logout(self, username=None):
         arguments = ["auth", "logout", "--hostname", "github.com"]
