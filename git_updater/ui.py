@@ -10,7 +10,6 @@ from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -19,7 +18,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
-    QMessageBox,
     QPushButton,
     QProgressBar,
     QScrollArea,
@@ -36,6 +34,7 @@ from git_updater.github_api import GitHubAPI
 from git_updater.icons import icon, pixmap
 from git_updater.installer import install_files
 from git_updater.workers import Worker
+from git_updater.updater import check_latest_release, download_update, launch_update
 from git_updater import APP_NAME, APP_VERSION, REPOSITORY_URL
 
 
@@ -459,6 +458,70 @@ QLabel#loginCode {
     font-weight: 800;
     letter-spacing: 3px;
 }
+QFrame#modalOverlay {
+    background: rgba(1, 4, 9, 232);
+    border: 0;
+}
+QFrame#modalCard {
+    background: #161b22;
+    border: 1px solid #3fb950;
+    border-radius: 13px;
+}
+QLabel#modalTitle {
+    color: #f0f6fc;
+    font-size: 19px;
+    font-weight: 850;
+}
+QLabel#modalMessage {
+    color: #c9d1d9;
+    font-size: 12px;
+}
+QLabel#modalCode {
+    color: #7ee787;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 9px;
+    font-family: "Consolas";
+    font-size: 25px;
+    font-weight: 850;
+    letter-spacing: 3px;
+    padding: 8px;
+}
+QLabel#modalStatus {
+    color: #8b949e;
+    font-size: 10px;
+}
+QLabel#modalStep {
+    color: #7ee787;
+    font-size: 10px;
+    font-weight: 800;
+}
+QPushButton#updateButton {
+    color: #ffffff;
+    background: #238636;
+    border: 1px solid #2ea043;
+    border-radius: 7px;
+    padding: 4px 10px;
+    font-weight: 800;
+}
+QPushButton#updateButton:hover {
+    background: #2ea043;
+}
+QTreeWidget::indicator {
+    width: 15px;
+    height: 15px;
+    border: 1px solid #6e7681;
+    border-radius: 4px;
+    background: #0d1117;
+}
+QTreeWidget::indicator:checked {
+    background: #238636;
+    border-color: #3fb950;
+}
+QTreeWidget::indicator:indeterminate {
+    background: #1f6feb;
+    border-color: #58a6ff;
+}
 QFrame#tutorialCard {
     background: #161b22;
     border: 1px solid #238636;
@@ -550,13 +613,19 @@ class TitleBar(QFrame):
 
         self.search = QLineEdit()
         self.search.setObjectName("titleSearch")
-        self.search.setPlaceholderText("⌕   Поиск репозиториев...")
+        self.search.setPlaceholderText("⌕   Поиск репозиториев и файлов...")
         self.search.setClearButtonEnabled(True)
         self.search.setMaximumWidth(390)
         self.search.setMinimumWidth(220)
         self.search.setFixedHeight(29)
         row.addWidget(self.search)
         row.addStretch(1)
+
+        self.update_button = button("Обновление", "updateButton", "download", "#ffffff", 14)
+        self.update_button.setFixedHeight(29)
+        self.update_button.hide()
+        self.update_button.clicked.connect(window.open_update_panel)
+        row.addWidget(self.update_button)
 
         self.minimize_button = button("", "windowControl", "minimize", "#8b949e", 15)
         self.minimize_button.setFixedSize(31, 29)
@@ -576,6 +645,11 @@ class TitleBar(QFrame):
     def set_maximized(self, maximized):
         self.maximize_button.setIcon(icon("restore" if maximized else "maximize", "#8b949e", 14))
 
+    def set_update_available(self, visible, version=""):
+        self.update_button.setVisible(bool(visible))
+        if version:
+            self.update_button.setText("Доступно v" + str(version))
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.drag_position = event.globalPosition().toPoint() - self.window_ref.frameGeometry().topLeft()
@@ -592,137 +666,6 @@ class TitleBar(QFrame):
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.window_ref.toggle_maximize()
-
-
-class TutorialDialog(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Обучение Git-Updater")
-        self.setFixedSize(500, 324)
-        self.setStyleSheet(STYLE)
-        self.steps = [
-            ("01 / 03", "Выбери репозиторий", "Слева находится список твоих GitHub-репозиториев. Выбери проект — справа появится его структура и ветка по умолчанию."),
-            ("02 / 03", "Отметь нужную папку", "В дереве можно выбрать всю папку целиком или отметить отдельные файлы. Галочка на папке выбирает всё её содержимое."),
-            ("03 / 03", "Установи одним нажатием", "Git-Updater загрузит только отмеченные файлы в папку addons. Существующие файлы будут заменены, структура аддона сохранится.")
-        ]
-        self.index = 0
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(23, 21, 23, 20)
-        root.setSpacing(13)
-
-        self.step = label("", "tutorialStep")
-        self.title = label("", "tutorialTitle")
-        self.description = label("", "tutorialDescription", True)
-        self.description.setMinimumHeight(72)
-
-        root.addWidget(self.step)
-        root.addWidget(self.title)
-        root.addWidget(self.description)
-        root.addStretch(1)
-
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setRange(0, 3)
-        root.addWidget(self.progress)
-
-        row = QHBoxLayout()
-        self.back = button("Назад", "flatButton")
-        self.next = button("Далее", "primaryButton", "chevron", "#ffffff")
-        row.addWidget(self.back)
-        row.addStretch(1)
-        row.addWidget(self.next)
-        root.addLayout(row)
-
-        self.back.clicked.connect(self.previous)
-        self.next.clicked.connect(self.advance)
-        self.update_step()
-
-    def update_step(self):
-        number, title, description = self.steps[self.index]
-        self.step.setText(number)
-        self.title.setText(title)
-        self.description.setText(description)
-        self.progress.setValue(self.index + 1)
-        self.back.setEnabled(self.index > 0)
-        self.next.setText("Начать работу" if self.index == 2 else "Далее")
-        if self.index == 2:
-            self.next.setIcon(QIcon())
-
-    def previous(self):
-        self.index = max(0, self.index - 1)
-        self.update_step()
-
-    def advance(self):
-        if self.index < len(self.steps) - 1:
-            self.index += 1
-            self.update_step()
-        else:
-            self.accept()
-
-
-
-
-class GitHubLoginDialog(QDialog):
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setWindowTitle("Подключение GitHub")
-        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
-        self.setFixedWidth(470)
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 12, 12, 12)
-
-        card = QFrame()
-        card.setObjectName("loginCard")
-        box = QVBoxLayout(card)
-        box.setContentsMargins(24, 23, 24, 21)
-        box.setSpacing(13)
-
-        title = label("Подключение GitHub", "welcomeTitle")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        box.addWidget(title)
-
-        description = label("Открой страницу GitHub и введи код подтверждения. Пароль и токен вводить в приложение не нужно.", "welcomeText", True)
-        description.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        box.addWidget(description)
-
-        self.code_label = label("ОЖИДАНИЕ КОДА", "loginCode")
-        self.code_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.code_label.setMinimumHeight(62)
-        box.addWidget(self.code_label)
-
-        self.status_label = label("Запускаю защищённую авторизацию...", "tinyMuted", True)
-        self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status_label.setMinimumHeight(34)
-        box.addWidget(self.status_label)
-
-        actions = QHBoxLayout()
-        actions.setSpacing(8)
-
-        self.copy_button = button("Скопировать код", "primaryButton", "copy", "#ffffff", 15)
-        self.copy_button.setEnabled(False)
-        self.copy_button.clicked.connect(parent.copy_login_code)
-        actions.addWidget(self.copy_button, 1)
-
-        open_button = button("Открыть GitHub", "softButton", "external", "#c9d1d9", 15)
-        open_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://github.com/login/device")))
-        actions.addWidget(open_button, 1)
-        box.addLayout(actions)
-
-        cancel_button = button("Отмена", "flatButton")
-        cancel_button.clicked.connect(self.reject)
-        box.addWidget(cancel_button, 0, Qt.AlignmentFlag.AlignCenter)
-
-        outer.addWidget(card)
-
-    def set_code(self, code):
-        self.code_label.setText(code)
-        self.copy_button.setEnabled(True)
-        self.status_label.setText("Код скопирован. Подтверди вход в открывшейся странице GitHub.")
-
-    def set_status(self, value):
-        self.status_label.setText(str(value or ""))
 
 
 class MainWindow(QMainWindow):
@@ -754,11 +697,15 @@ class MainWindow(QMainWindow):
         self._tree_update = False
         self._tutorial_pending = False
         self.addons_path = ""
+        self.selected_files = set()
         self.login_process = None
         self.login_output = ""
         self.login_code = ""
         self.login_browser_opened = False
-        self.login_dialog = None
+        self.tutorial_index = 0
+        self.update_release = None
+        self.update_file = ""
+        self.update_phase = "idle"
 
         self.login_timer = QTimer(self)
         self.login_timer.setInterval(1200)
@@ -798,13 +745,17 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.settings_page)
         body.addWidget(self.pages, 1)
         self.navigate(0)
-        self.title_bar.search.textChanged.connect(self.filter_repositories)
+        self.title_bar.search.textChanged.connect(self._global_search_changed)
 
         self.welcome_overlay = self._build_welcome_overlay(shell)
         self.welcome_overlay.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.welcome_overlay.setGeometry(shell.rect())
         self.welcome_overlay.show()
         self.welcome_overlay.raise_()
+
+        self.modal_overlay = self._build_modal_overlay(shell)
+        self.modal_overlay.setGeometry(shell.rect())
+        self.modal_overlay.hide()
 
         grip_row = QHBoxLayout()
         grip_row.setContentsMargins(0, 0, 2, 1)
@@ -1201,6 +1152,8 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "welcome_overlay") and self.centralWidget():
             self.welcome_overlay.setGeometry(self.centralWidget().rect())
+        if hasattr(self, "modal_overlay") and self.centralWidget():
+            self.modal_overlay.setGeometry(self.centralWidget().rect())
 
     def showEvent(self, event):
         super().showEvent(event)
