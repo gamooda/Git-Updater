@@ -1179,6 +1179,7 @@ class MainWindow(QMainWindow):
         self.folder_drive_combo = QComboBox()
         self.folder_drive_combo.setObjectName("folderDrive")
         self.folder_drive_combo.setFixedHeight(31)
+        self.folder_drive_combo.currentIndexChanged.connect(self._folder_drive_changed)
         drive_row.addWidget(self.folder_drive_combo, 1)
         self.folder_up_button = button("Вверх", "softButton", "chevron", "#c9d1d9", 14)
         self.folder_up_button.setFixedHeight(31)
@@ -1426,7 +1427,6 @@ class MainWindow(QMainWindow):
             self.folder_drive_combo.setCurrentIndex(drive_index)
         self.folder_drive_combo.blockSignals(False)
 
-        self.folder_drive_combo.currentIndexChanged.connect(self._folder_drive_changed)
         self._show_modal(
             "Выбор папки установки",
             "Перейди к папке Garry’s Mod addons. Можно выбрать папку в дереве или вставить путь вручную.",
@@ -1452,13 +1452,21 @@ class MainWindow(QMainWindow):
         self.folder_tree.setRootIndex(index)
         self.folder_tree.expandToDepth(0)
         drive_root = directory.anchor
-        drive_index = self.folder_drive_combo.findData(drive_root)
+        drive_index = self._folder_drive_index(drive_root)
         if drive_index >= 0 and self.folder_drive_combo.currentIndex() != drive_index:
             self.folder_drive_combo.blockSignals(True)
             self.folder_drive_combo.setCurrentIndex(drive_index)
             self.folder_drive_combo.blockSignals(False)
         self.folder_up_button.setEnabled(directory.parent != directory)
         self.folder_browser_status.setText(resolved)
+
+    def _folder_drive_index(self, root_path):
+        target = Path(str(root_path or "")).anchor.casefold()
+        for index in range(self.folder_drive_combo.count()):
+            value = str(self.folder_drive_combo.itemData(index) or "")
+            if Path(value).anchor.casefold() == target:
+                return index
+        return -1
 
     def _folder_drive_changed(self, index):
         path = self.folder_drive_combo.itemData(index)
