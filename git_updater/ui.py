@@ -714,6 +714,8 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._load_saved_path()
         self.initialize_auth()
+        if getattr(sys, "frozen", False):
+            QTimer.singleShot(1600, self.check_for_updates)
 
     def _build_ui(self):
         shell = QFrame()
@@ -1061,8 +1063,142 @@ class MainWindow(QMainWindow):
         auth_actions.addWidget(self.settings_logout_button)
         auth_layout.addLayout(auth_actions)
         layout.addWidget(auth_panel)
+
+        update_panel = QFrame()
+        update_panel.setObjectName("panel")
+        update_layout = QVBoxLayout(update_panel)
+        update_layout.setContentsMargins(15, 14, 15, 14)
+        update_layout.setSpacing(9)
+        update_layout.addWidget(label("ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ", "sectionTitle"))
+        self.update_version_label = label("Установлена версия v" + APP_VERSION, "pageSubtitle")
+        update_layout.addWidget(self.update_version_label)
+        self.update_status_label = label("Проверяй обновления GitHub одной кнопкой.", "muted", True)
+        update_layout.addWidget(self.update_status_label)
+        self.update_progress = QProgressBar()
+        self.update_progress.setRange(0, 100)
+        self.update_progress.setValue(0)
+        self.update_progress.setTextVisible(False)
+        self.update_progress.hide()
+        update_layout.addWidget(self.update_progress)
+        self.update_detail_label = label("", "tinyMuted", True)
+        self.update_layout_detail = update_layout
+        update_layout.addWidget(self.update_detail_label)
+        update_actions = QHBoxLayout()
+        update_actions.addStretch(1)
+        self.update_check_button = button("Проверить обновления", "softButton", "refresh", "#c9d1d9", 15)
+        self.update_check_button.clicked.connect(self.check_for_updates)
+        update_actions.addWidget(self.update_check_button)
+        self.update_action_button = button("Скачать обновление", "primaryButton", "download", "#ffffff", 15)
+        self.update_action_button.setEnabled(False)
+        self.update_action_button.clicked.connect(self.run_update_action)
+        update_actions.addWidget(self.update_action_button)
+        update_layout.addLayout(update_actions)
+        layout.addWidget(update_panel)
         layout.addStretch(1)
         return page
+
+    def _build_modal_overlay(self, parent):
+        overlay = QFrame(parent)
+        overlay.setObjectName("modalOverlay")
+        outer = QVBoxLayout(overlay)
+        outer.setContentsMargins(18, 18, 18, 18)
+        outer.addStretch(1)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+
+        card = QFrame()
+        card.setObjectName("modalCard")
+        card.setMaximumWidth(590)
+        card.setMinimumWidth(440)
+        box = QVBoxLayout(card)
+        box.setContentsMargins(25, 23, 25, 21)
+        box.setSpacing(12)
+
+        self.modal_title_label = label("", "modalTitle")
+        self.modal_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(self.modal_title_label)
+
+        self.modal_message_label = label("", "modalMessage", True)
+        self.modal_message_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(self.modal_message_label)
+
+        self.modal_step_label = label("", "modalStep")
+        self.modal_step_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.modal_step_label.hide()
+        box.addWidget(self.modal_step_label)
+
+        self.modal_code_label = label("ОЖИДАНИЕ КОДА", "modalCode")
+        self.modal_code_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.modal_code_label.setMinimumHeight(64)
+        self.modal_code_label.hide()
+        box.addWidget(self.modal_code_label)
+
+        self.modal_status_label = label("", "modalStatus", True)
+        self.modal_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.modal_status_label.hide()
+        box.addWidget(self.modal_status_label)
+
+        self.modal_actions = QHBoxLayout()
+        self.modal_actions.setSpacing(8)
+        box.addLayout(self.modal_actions)
+
+        row.addWidget(card, 1)
+        row.addStretch(1)
+        outer.addLayout(row)
+        outer.addStretch(1)
+        overlay.setGeometry(parent.rect())
+        return overlay
+
+    def _clear_modal_actions(self):
+        while self.modal_actions.count():
+            item = self.modal_actions.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def _show_modal(self, title, message, actions):
+        self._clear_modal_actions()
+        self.modal_title_label.setText(str(title or ""))
+        self.modal_message_label.setText(str(message or ""))
+        self.modal_step_label.hide()
+        self.modal_code_label.hide()
+        self.modal_status_label.hide()
+        for title_text, callback, style_name, icon_name in actions:
+            item = button(title_text, style_name, icon_name, "#ffffff" if style_name == "primaryButton" else "#c9d1d9", 15)
+            item.setMinimumHeight(36)
+            item.clicked.connect(lambda checked=False, action=callback: action())
+            self.modal_actions.addWidget(item)
+        self.modal_overlay.setGeometry(self.centralWidget().rect())
+        self.modal_overlay.show()
+        self.modal_overlay.raise_()
+
+    def _hide_modal(self):
+        self.modal_overlay.hide()
+
+    def _show_notice(self, title, message):
+        self._show_modal(
+            title,
+            message,
+            [("Понятно", self._hide_modal, "primaryButton", "check")],
+        )
+
+    def _show_confirm(self, title, message, callback, confirm_text="Подтвердить"):
+        def accept():
+            self._hide_modal()
+            callback()
+        self._show_modal(
+            title,
+            message,
+            [
+                ("Отмена", self._hide_modal, "flatButton", "close"),
+                (confirm_text, accept, "primaryButton", "check"),
+            ],
+        )
+
+    def _global_search_changed(self, query):
+        self.filter_repositories(query)
+        self.filter_tree(query)
 
     def _build_welcome_overlay(self, parent):
         overlay = QFrame(parent)
