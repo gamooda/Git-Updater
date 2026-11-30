@@ -6,6 +6,9 @@ from pathlib import Path
 
 
 class GitHubAuth:
+    def __init__(self):
+        self.login_process = None
+
     def executable(self):
         candidates = []
 
@@ -84,10 +87,15 @@ class GitHubAuth:
             "--clipboard"
         ]
 
-        if os.name == "nt":
-            subprocess.Popen(arguments, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
-        else:
-            subprocess.Popen(arguments)
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        self.login_process = subprocess.Popen(
+            arguments,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags
+        )
+        return self.login_process
 
     def logout(self, username=None):
         arguments = ["auth", "logout", "--hostname", "github.com"]
