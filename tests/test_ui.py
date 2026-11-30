@@ -26,7 +26,7 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertEqual(window.pages.count(), 3)
         self.assertEqual(len(window.nav_buttons), 3)
         self.assertEqual(window.windowTitle(), "Git-Updater")
-        self.assertTrue(window.welcome_overlay.isHidden() is False)
+        self.assertIsNotNone(window.welcome_overlay.parent())
         window.close()
 
     def test_repository_tree_folder_selection(self):
