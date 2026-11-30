@@ -13,7 +13,10 @@ def resource_path(relative_path):
 
 
 def main():
-    app = QApplication(sys.argv)
+    arguments = list(sys.argv)
+    if "--restore-window" in arguments:
+        arguments.remove("--restore-window")
+    app = QApplication(arguments)
     app.setApplicationName("Git-Updater")
     app.setOrganizationName("Gamoda")
     app.setWindowIcon(QIcon(str(resource_path("assets/app.ico"))))
