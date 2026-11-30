@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: git-updater-windows-build
@@ -69,10 +69,36 @@ jobs:
         run: |
           Compress-Archive -Path "dist/Git-Updater.exe", "dist/LICENSE-GITHUB-CLI.txt" -DestinationPath "Git-Updater-Windows-x64.zip" -Force
 
-      - name: Upload build
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: Git-Updater-Windows-x64
           path: Git-Updater-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v0.1.0"
+          $gh = "vendor/gh/gh.exe"
+          & $gh release view $tag --repo "gamooda/Git-Updater" *> $null
+          if ($LASTEXITCODE -ne 0) {
+            & $gh release create $tag --repo "gamooda/Git-Updater" --title "Git-Updater 0.1.0" --target $env:GITHUB_SHA --notes "## Git-Updater 0.1.0
+
+          Первоначальный публичный релиз Git-Updater.
+
+          - Компактный интерфейс Qt6 в стиле GitHub.
+          - Авторизация через GitHub CLI в браузере.
+          - Просмотр доступных репозиториев и файлового дерева.
+          - Выбор папок и отдельных файлов.
+          - Установка файлов в Garry's Mod addons с заменой.
+          - Сохранение пути установки и истории.
+          - Встроенная иконка приложения."
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release." }
+          }
+          & $gh release upload $tag "dist/Git-Updater.exe" "Git-Updater-Windows-x64.zip" --repo "gamooda/Git-Updater" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось загрузить файлы в GitHub Release." }
+          & $gh release view $tag --repo "gamooda/Git-Updater"
