@@ -29,7 +29,8 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertIsNotNone(window.welcome_overlay.parent())
         self.assertTrue(hasattr(window.title_bar, "search"))
         self.assertFalse(hasattr(window.title_bar, "status"))
-        self.assertEqual(window.sidebar.width(), 238)
+        self.assertEqual(window.sidebar.minimumWidth(), 238)
+        self.assertEqual(window.sidebar.maximumWidth(), 238)
         window.close()
 
     def test_repository_tree_folder_selection(self):
