@@ -1243,11 +1243,20 @@ class MainWindow(QMainWindow):
         self.login_timer.start()
 
     def check_login_status(self):
-        if not self.auth.is_authenticated():
+        if self.auth.is_authenticated():
+            self.login_timer.stop()
+            self.welcome_status.setText("GitHub подключён. Загружаю профиль...")
+            self.load_profile()
             return
-        self.login_timer.stop()
-        self.welcome_status.setText("GitHub подключён. Загружаю профиль...")
-        self.load_profile()
+
+        process = self.auth.login_process
+        if process is not None and process.poll() is not None:
+            self.login_timer.stop()
+            self.welcome_login_button.setEnabled(True)
+            self.welcome_login_button.setText("Повторить подключение")
+            self.settings_login_button.setEnabled(True)
+            self.welcome_account_label.setText("Авторизация не завершена")
+            self.welcome_status.setText("GitHub CLI завершил вход без авторизации. Попробуй ещё раз.")
 
     def _run_async(self, function, on_success, on_failure, on_progress=None):
         worker = Worker(function)
