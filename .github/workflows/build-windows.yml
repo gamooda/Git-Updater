@@ -82,21 +82,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v0.1.0"
+          $version = python -c "from git_updater import APP_VERSION; print(APP_VERSION)"
+          $tag = "v$version"
           $gh = "vendor/gh/gh.exe"
           & $gh release view $tag --repo "gamooda/Git-Updater" *> $null
           if ($LASTEXITCODE -ne 0) {
-            & $gh release create $tag --repo "gamooda/Git-Updater" --title "Git-Updater 0.1.0" --target $env:GITHUB_SHA --notes "## Git-Updater 0.1.0
+            & $gh release create $tag --repo "gamooda/Git-Updater" --title "Git-Updater $version" --target $env:GITHUB_SHA --notes "## Git-Updater $version
 
-          Первоначальный публичный релиз Git-Updater.
-
-          - Компактный интерфейс Qt6 в стиле GitHub.
-          - Авторизация через GitHub CLI в браузере.
-          - Просмотр доступных репозиториев и файлового дерева.
-          - Выбор папок и отдельных файлов.
-          - Установка файлов в Garry's Mod addons с заменой.
-          - Сохранение пути установки и истории.
-          - Встроенная иконка приложения."
+          - Единый интерфейс Qt6 без отдельных окон приложения.
+          - Обновление EXE из GitHub Releases с проверкой SHA-256 и перезапуском.
+          - Выбор отдельных файлов и папок из репозитория.
+          - Установка выбранных файлов в Garry's Mod addons.
+          - Обновлённые SVG-иконки и иконка Windows."
             if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release." }
           }
           & $gh release upload $tag "dist/Git-Updater.exe" "Git-Updater-Windows-x64.zip" --repo "gamooda/Git-Updater" --clobber
