@@ -14,7 +14,11 @@ def install_files(api, repository, branch, file_paths, destination, progress):
     for index, repository_path in enumerate(file_paths, start=1):
         pure_path = PurePosixPath(repository_path)
 
-        if pure_path.is_absolute() or ".." in pure_path.parts:
+        invalid_parts = any(
+            part in ("", ".", "..") or "\\" in part or ":" in part
+            for part in pure_path.parts
+        )
+        if pure_path.is_absolute() or invalid_parts or "\x00" in repository_path:
             failures.append(f"{repository_path}: небезопасный путь")
             progress(index, total, repository_path)
             continue
