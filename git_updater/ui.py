@@ -1781,6 +1781,7 @@ class MainWindow(QMainWindow):
 
     def _populate_tree(self):
         self._tree_update = True
+        self.selected_files.clear()
         self.tree.clear()
         nodes = {}
 
@@ -1798,12 +1799,15 @@ class MainWindow(QMainWindow):
 
                 if node_path in nodes:
                     item, existing_folder = nodes[node_path]
+                    if not is_folder and existing_folder:
+                        item.setData(0, Qt.ItemDataRole.UserRole + 1, False)
+                        item.setText(1, "Файл")
+                        item.setText(2, human_size(entry.get("size")))
+                        item.setIcon(0, icon("file", "#a5d6ff", 15))
+                        nodes[node_path] = (item, False)
                 else:
                     values = [part, "Папка" if is_folder else "Файл", "" if is_folder else human_size(entry.get("size"))]
-                    if parent_item is None:
-                        item = QTreeWidgetItem(self.tree, values)
-                    else:
-                        item = QTreeWidgetItem(parent_item, values)
+                    item = QTreeWidgetItem(self.tree, values) if parent_item is None else QTreeWidgetItem(parent_item, values)
                     item.setData(0, Qt.ItemDataRole.UserRole, node_path)
                     item.setData(0, Qt.ItemDataRole.UserRole + 1, is_folder)
                     item.setFlags(
@@ -1830,64 +1834,72 @@ class MainWindow(QMainWindow):
         if self._tree_update or column != 0:
             return
 
-        self._tree_update = True
-        state = item.checkState(0)
+        path = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
         is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
+        checked = item.checkState(0) == Qt.CheckState.Checked
 
-        if is_folder and state in (Qt.CheckState.Checked, Qt.CheckState.Unchecked):
-            self._set_children_state(item, state)
-
-        parent = item.parent()
-        while parent:
-            values = [parent.child(index).checkState(0) for index in range(parent.childCount())]
-            if values and all(value == Qt.CheckState.Checked for value in values):
-                parent.setCheckState(0, Qt.CheckState.Checked)
-            elif values and all(value == Qt.CheckState.Unchecked for value in values):
-                parent.setCheckState(0, Qt.CheckState.Unchecked)
+        if is_folder:
+            descendants = self._descendant_file_paths(item)
+            if checked:
+                self.selected_files.update(descendants)
             else:
-                parent.setCheckState(0, Qt.CheckState.PartiallyChecked)
-            parent = parent.parent()
+                self.selected_files.difference_update(descendants)
+        elif path in self.tree_entry_map:
+            if checked:
+                self.selected_files.add(path)
+            else:
+                self.selected_files.discard(path)
 
-        self._tree_update = False
+        self._sync_tree_check_states()
         self.update_selection_count()
 
-    def _set_children_state(self, parent, state):
+    def _descendant_file_paths(self, parent):
+        result = []
         for index in range(parent.childCount()):
             child = parent.child(index)
-            child.setCheckState(0, state)
-            self._set_children_state(child, state)
-
-    def _selected_nodes(self):
-        result = []
-
-        def walk(item):
-            checked = item.checkState(0) == Qt.CheckState.Checked
-            path = item.data(0, Qt.ItemDataRole.UserRole)
-            is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
-
-            if checked:
-                result.append((path, is_folder))
-                return
-
-            for index in range(item.childCount()):
-                walk(item.child(index))
-
-        for index in range(self.tree.topLevelItemCount()):
-            walk(self.tree.topLevelItem(index))
+            path = str(child.data(0, Qt.ItemDataRole.UserRole) or "")
+            is_folder = bool(child.data(0, Qt.ItemDataRole.UserRole + 1))
+            if is_folder:
+                result.extend(self._descendant_file_paths(child))
+            elif path in self.tree_entry_map:
+                result.append(path)
         return result
 
+    def _sync_tree_check_states(self):
+        self._tree_update = True
+
+        def sync(item):
+            path = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
+            is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
+            if not is_folder:
+                item.setCheckState(
+                    0,
+                    Qt.CheckState.Checked if path in self.selected_files else Qt.CheckState.Unchecked,
+                )
+                return (1, 1 if path in self.selected_files else 0)
+
+            total = 0
+            selected = 0
+            for index in range(item.childCount()):
+                child_total, child_selected = sync(item.child(index))
+                total += child_total
+                selected += child_selected
+
+            if not total or selected == 0:
+                state = Qt.CheckState.Unchecked
+            elif selected == total:
+                state = Qt.CheckState.Checked
+            else:
+                state = Qt.CheckState.PartiallyChecked
+            item.setCheckState(0, state)
+            return total, selected
+
+        for index in range(self.tree.topLevelItemCount()):
+            sync(self.tree.topLevelItem(index))
+        self._tree_update = False
+
     def selected_file_paths(self):
-        selected = self._selected_nodes()
-        files = set()
-
-        for path, is_folder in selected:
-            if is_folder:
-                prefix = path.rstrip("/") + "/"
-                files.update(file_path for file_path in self.tree_entry_map if file_path.startswith(prefix))
-            elif path in self.tree_entry_map:
-                files.add(path)
-
-        return sorted(files)
+        return sorted(path for path in self.selected_files if path in self.tree_entry_map)
 
     def update_selection_count(self):
         files = self.selected_file_paths()
@@ -1895,25 +1907,17 @@ class MainWindow(QMainWindow):
         if files:
             self.selection_detail.setText(f"Назначение: {self.addons_path or 'папка не выбрана'}")
         elif self.tree_entry_map:
-            self.selection_detail.setText("Выбери папку целиком или отдельные файлы")
+            self.selection_detail.setText("Папка выбирает всё содержимое; отдельные файлы выбираются своей галочкой")
         self.install_button.setEnabled(bool(files) and bool(self.addons_path) and bool(self.github))
 
     def select_all_files(self):
-        self._tree_update = True
-        for index in range(self.tree.topLevelItemCount()):
-            item = self.tree.topLevelItem(index)
-            item.setCheckState(0, Qt.CheckState.Checked)
-            self._set_children_state(item, Qt.CheckState.Checked)
-        self._tree_update = False
+        self.selected_files = set(self.tree_entry_map)
+        self._sync_tree_check_states()
         self.update_selection_count()
 
     def clear_selection(self):
-        self._tree_update = True
-        for index in range(self.tree.topLevelItemCount()):
-            item = self.tree.topLevelItem(index)
-            item.setCheckState(0, Qt.CheckState.Unchecked)
-            self._set_children_state(item, Qt.CheckState.Unchecked)
-        self._tree_update = False
+        self.selected_files.clear()
+        self._sync_tree_check_states()
         self.update_selection_count()
 
     def filter_tree(self, query):
@@ -1951,27 +1955,27 @@ class MainWindow(QMainWindow):
 
         files = self.selected_file_paths()
         if not files:
-            QMessageBox.information(self, "Ничего не выбрано", "Отметь папку или файлы, которые нужно установить.")
+            self._show_notice("Ничего не выбрано", "Отметь галочкой один файл или папку, которую нужно установить.")
             return
 
         existing = self._existing_target_count(files)
-        answer = QMessageBox.question(
-            self,
-            "Подтверждение установки",
-            f"Будет установлено файлов: {len(files)}\n"
-            f"Существующих файлов для замены: {existing}\n\n"
-            f"Папка назначения:\n{self.addons_path}\n\n"
-            "Продолжить?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-
-        repository = self.selected_repository
+        repository = dict(self.selected_repository)
         branch = repository.get("default_branch") or "main"
         destination = self.addons_path
+        message = (
+            f"Будет установлено файлов: {len(files)}\n"
+            f"Существующих файлов для замены: {existing}\n\n"
+            f"Папка назначения:\n{destination}\n\n"
+            "Продолжить?"
+        )
+        self._show_confirm(
+            "Подтверждение установки",
+            message,
+            lambda: self._start_install(files, repository, branch, destination),
+            "Установить",
+        )
 
+    def _start_install(self, files, repository, branch, destination):
         self.install_button.setEnabled(False)
         self.repo_refresh.setEnabled(False)
         self.install_progress.setRange(0, len(files))
@@ -1986,7 +1990,7 @@ class MainWindow(QMainWindow):
                 branch,
                 files,
                 destination,
-                progress
+                progress,
             )
 
         def progress(current, total, path):
@@ -2003,7 +2007,7 @@ class MainWindow(QMainWindow):
                 "branch": branch,
                 "completed": result["completed"],
                 "total": result["total"],
-                "date": datetime.now().strftime("%d.%m.%Y %H:%M")
+                "date": datetime.now().strftime("%d.%m.%Y %H:%M"),
             }
             self.add_history_record(record)
             self.refresh_history()
@@ -2011,10 +2015,10 @@ class MainWindow(QMainWindow):
             message = f"Установлено: {result['completed']} из {result['total']} файлов."
             if result["failures"]:
                 details = "\n".join(result["failures"][:10])
-                QMessageBox.warning(self, "Установка завершена с ошибками", f"{message}\n\n{details}")
+                self._show_notice("Установка завершена с ошибками", message + "\n\n" + details)
                 self.main_status.setText(f"{message} Ошибок: {len(result['failures'])}")
             else:
-                QMessageBox.information(self, "Готово", message)
+                self._show_notice("Готово", message)
                 self.main_status.setText(message)
 
         def failure(message):
@@ -2022,7 +2026,7 @@ class MainWindow(QMainWindow):
             self.repo_refresh.setEnabled(True)
             self.install_progress.hide()
             self.main_status.setText(message)
-            QMessageBox.critical(self, "Ошибка установки", message)
+            self._show_notice("Ошибка установки", message)
 
         self._run_async(task, success, failure, progress)
 
@@ -2060,16 +2064,16 @@ class MainWindow(QMainWindow):
             self.history_list.addItem(item)
 
     def clear_history(self):
-        answer = QMessageBox.question(
-            self,
+        self._show_confirm(
             "Очистить историю",
             "Удалить историю установок на этом компьютере?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            self._clear_history_confirmed,
+            "Очистить",
         )
-        if answer == QMessageBox.StandardButton.Yes:
-            self.settings.setValue("install_history", "[]")
-            self.refresh_history()
+
+    def _clear_history_confirmed(self):
+        self.settings.setValue("install_history", "[]")
+        self.refresh_history()
 
     def closeEvent(self, event):
         self.login_timer.stop()
