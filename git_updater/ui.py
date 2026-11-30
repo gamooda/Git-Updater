@@ -39,8 +39,13 @@ from git_updater import APP_NAME, APP_VERSION, REPOSITORY_URL
 
 
 STYLE = """
-QMainWindow, QWidget {
+QMainWindow {
     background: #0d1117;
+    color: #e6edf3;
+    font-family: "Segoe UI";
+    font-size: 12px;
+}
+QWidget {
     color: #e6edf3;
     font-family: "Segoe UI";
     font-size: 12px;
