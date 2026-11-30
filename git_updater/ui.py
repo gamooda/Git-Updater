@@ -829,7 +829,6 @@ class MainWindow(QMainWindow):
         self._tree_update = True
         self.tree.clear()
         nodes = {}
-        folders = []
 
         for entry in sorted(self.tree_entries, key=lambda value: (value["path"].count("/"), value["path"].lower())):
             path = entry["path"]
@@ -848,16 +847,18 @@ class MainWindow(QMainWindow):
                     if is_leaf and not existing_folder and not is_folder:
                         item.setText(1, "Файл")
                 else:
-                    item = QTreeWidgetItem(parent_item, [part, "Папка" if is_folder else "Файл"])
+                    if parent_item is None:
+                        item = QTreeWidgetItem(self.tree, [part, "Папка" if is_folder else "Файл"])
+                    else:
+                        item = QTreeWidgetItem(parent_item, [part, "Папка" if is_folder else "Файл"])
                     item.setData(0, Qt.UserRole, current_path)
                     item.setData(0, Qt.UserRole + 1, is_folder)
                     item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                     item.setCheckState(0, Qt.Unchecked)
                     if is_folder:
-                        item.setIcon(0, self.style().standardIcon(QStyle.SP_DirIcon))
-                        folders.append(item)
+                        item.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon))
                     else:
-                        item.setIcon(0, self.style().standardIcon(QStyle.SP_FileIcon))
+                        item.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon))
                     nodes[current_path] = (item, is_folder)
 
                 parent_item = item
