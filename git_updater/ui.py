@@ -1137,7 +1137,7 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, "welcome_overlay") and self.welcome_overlay.isVisible():
+        if hasattr(self, "welcome_overlay") and self.centralWidget():
             self.welcome_overlay.setGeometry(self.centralWidget().rect())
 
     def showEvent(self, event):
