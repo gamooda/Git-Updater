@@ -23,8 +23,10 @@ class DesktopInterfaceTests(unittest.TestCase):
 
     def test_main_window_has_full_navigation(self):
         window = MainWindow()
-        self.assertEqual(window.pages.count(), 4)
-        self.assertEqual(len(window.nav_buttons), 4)
+        self.assertEqual(window.pages.count(), 5)
+        self.assertEqual(len(window.nav_buttons), 5)
+        self.assertEqual(window.game_launch_button.text(), "▶  ЗАПУСТИТЬ GARRY'S MOD")
+        self.assertFalse(window.game_launch_button.isEnabled())
         self.assertEqual(window.windowTitle(), "Git-Updater")
         self.assertIsNotNone(window.welcome_overlay.parent())
         self.assertTrue(hasattr(window.title_bar, "search"))
@@ -294,7 +296,7 @@ class DesktopInterfaceTests(unittest.TestCase):
         window = MainWindow()
         self.assertTrue(window.download_path)
         self.assertTrue(Path(window.download_path).is_dir())
-        self.assertEqual(window.pages.count(), 4)
+        self.assertEqual(window.pages.count(), 5)
         window.close()
 
     def test_out_of_order_repository_tree_responses_are_ignored(self):
