@@ -821,7 +821,7 @@ class MainWindow(QMainWindow):
         brand_title = label("GIT-UPDATER", "brandTitle")
         brand_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(brand_title)
-        brand_subtitle = label("REPOSITORY DEPLOYER", "brandVersion")
+        brand_subtitle = label("GITHUB DOWNLOADER", "brandVersion")
         brand_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(brand_subtitle)
         layout.addSpacing(12)
@@ -1379,7 +1379,7 @@ class MainWindow(QMainWindow):
         path_box.setSpacing(7)
         path_title_row = QHBoxLayout()
         path_title_row.addWidget(label("01", "stepNumber"))
-        path_title_row.addWidget(label("ПАПКА GARry's MOD".upper(), "setupTitle"))
+        path_title_row.addWidget(label("ПАПКА ЗАГРУЗОК", "setupTitle"))
         path_title_row.addStretch(1)
         path_box.addLayout(path_title_row)
         path_box.addWidget(label("Укажи папку, куда сохранять файлы. Приложение запомнит её.", "setupDetail", True))
@@ -1983,7 +1983,7 @@ class MainWindow(QMainWindow):
         steps = (
             ("01 / 03", "Подключи GitHub", "Войди через официальный браузерный сценарий. Список доступных репозиториев появится автоматически."),
             ("02 / 03", "Выбери репозиторий", "Открой репозиторий и отмечай файлы или папки, которые нужно скачать."),
-            ("03 / 03", "Скачай файлы", "Git-Updater скачает только отмеченные файлы в выбранную папку. Существующие файлы будут заменены."),
+            ("03 / 03", "Скачай файлы", "Git-Updater сохранит только отмеченные файлы. Если файл уже существует, приложение сначала спросит разрешение на замену."),
         )
         marker, title, description = steps[self.tutorial_index]
         actions = []
