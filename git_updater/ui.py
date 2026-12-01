@@ -2183,9 +2183,10 @@ class MainWindow(QMainWindow):
     def _sync_tree_check_states(self):
         self._tree_update = True
 
-        def sync(item, inherited_selection=False):
+        def sync(item):
             path = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
             is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
+
             if not is_folder:
                 selected = path in self.selected_files
                 item.setCheckState(
@@ -2194,29 +2195,50 @@ class MainWindow(QMainWindow):
                 )
                 return (1, 1 if selected else 0)
 
-            covered = inherited_selection or path in self.selected_folders
             total = 0
             selected = 0
             for index in range(item.childCount()):
-                child_total, child_selected = sync(item.child(index), covered)
+                child_total, child_selected = sync(item.child(index))
                 total += child_total
                 selected += child_selected
 
-            if covered:
-                state = Qt.CheckState.Checked
-            elif selected == 0:
+            if total == 0 or selected == 0:
                 state = Qt.CheckState.Unchecked
+            elif selected == total:
+                state = Qt.CheckState.Checked
             else:
                 state = Qt.CheckState.PartiallyChecked
+
             item.setCheckState(0, state)
             return total, selected
 
         for index in range(self.tree.topLevelItemCount()):
             sync(self.tree.topLevelItem(index))
+
         self._tree_update = False
 
     def selected_file_paths(self):
-        return sorted(path for path in self.selected_files if path in self.tree_entry_map)
+        selected = set()
+
+        def collect(item, inherited=False):
+            path = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
+            is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
+            checked = item.checkState(0) == Qt.CheckState.Checked
+
+            if not is_folder:
+                if path in self.tree_entry_map and (inherited or checked):
+                    selected.add(path)
+                return
+
+            include_descendants = inherited or checked
+            for index in range(item.childCount()):
+                collect(item.child(index), include_descendants)
+
+        for index in range(self.tree.topLevelItemCount()):
+            collect(self.tree.topLevelItem(index))
+
+        self.selected_files = selected
+        return sorted(selected)
 
     def update_selection_count(self):
         files = self.selected_file_paths()
@@ -2285,17 +2307,34 @@ class MainWindow(QMainWindow):
         if not self.github or not self.selected_repository or not self.addons_path:
             return
 
-        files = self.selected_file_paths()
+        files = tuple(self.selected_file_paths())
         if not files:
             self._show_notice("Ничего не выбрано", "Отметь галочкой один файл или папку, которую нужно установить.")
+            return
+
+        allowed_file_paths = tuple(sorted(self.tree_entry_map))
+        unexpected = sorted(set(files) - set(allowed_file_paths))
+        if unexpected:
+            self._show_notice(
+                "Выбор изменился",
+                "Список отмеченных файлов не совпадает с деревом репозитория. Обнови дерево и выбери файлы заново.",
+            )
             return
 
         existing = self._existing_target_count(files)
         repository = dict(self.selected_repository)
         branch = repository.get("default_branch") or "main"
         destination = self.addons_path
+        preview_limit = 12
+        preview = "\n".join(files[:preview_limit])
+        if len(files) > preview_limit:
+            preview += f"\n… и ещё {len(files) - preview_limit} файлов"
+
         message = (
-            f"Будет установлено файлов: {len(files)}\n"
+            f"Репозиторий: {repository.get('full_name', '')}\n"
+            f"Ветка: {branch}\n"
+            f"Будут установлены только эти файлы ({len(files)}):\n\n"
+            f"{preview}\n\n"
             f"Существующих файлов для замены: {existing}\n\n"
             f"Папка назначения:\n{destination}\n\n"
             "Продолжить?"
@@ -2303,13 +2342,30 @@ class MainWindow(QMainWindow):
         self._show_confirm(
             "Подтверждение установки",
             message,
-            lambda: self._start_install(files, repository, branch, destination),
+            lambda: self._start_install(
+                files,
+                repository,
+                branch,
+                destination,
+                allowed_file_paths,
+            ),
             "Установить",
         )
 
-    def _start_install(self, files, repository, branch, destination):
+    def _start_install(self, files, repository, branch, destination, allowed_file_paths):
+        files = tuple(files)
+        allowed_file_paths = frozenset(allowed_file_paths)
+        api = self.github
+
+        if not api or not files:
+            return
+
         self.install_button.setEnabled(False)
         self.repo_refresh.setEnabled(False)
+        self.repo_list.setEnabled(False)
+        self.tree.setEnabled(False)
+        self.select_all_button.setEnabled(False)
+        self.clear_selection_button.setEnabled(False)
         self.install_progress.setRange(0, len(files))
         self.install_progress.setValue(0)
         self.install_progress.show()
@@ -2317,12 +2373,13 @@ class MainWindow(QMainWindow):
 
         def task(progress):
             return install_files(
-                self.github,
+                api,
                 repository,
                 branch,
                 files,
                 destination,
                 progress,
+                allowed_file_paths=allowed_file_paths,
             )
 
         def progress(current, total, path):
@@ -2330,10 +2387,16 @@ class MainWindow(QMainWindow):
             self.install_progress.setValue(current)
             self.main_status.setText(f"Установка {current}/{total} · {path}")
 
-        def success(result):
-            self.install_button.setEnabled(True)
+        def restore_controls():
             self.repo_refresh.setEnabled(True)
+            self.repo_list.setEnabled(True)
+            self.tree.setEnabled(True)
+            self.select_all_button.setEnabled(True)
+            self.clear_selection_button.setEnabled(True)
             self.install_progress.hide()
+
+        def success(result):
+            restore_controls()
             record = {
                 "repository": repository.get("full_name", ""),
                 "branch": branch,
@@ -2350,13 +2413,16 @@ class MainWindow(QMainWindow):
                 self._show_notice("Установка завершена с ошибками", message + "\n\n" + details)
                 self.main_status.setText(f"{message} Ошибок: {len(result['failures'])}")
             else:
+                self.selected_files.clear()
+                self.selected_folders.clear()
+                self._sync_tree_check_states()
+                self.update_selection_count()
                 self._show_notice("Готово", message)
                 self.main_status.setText(message)
 
         def failure(message):
-            self.install_button.setEnabled(True)
-            self.repo_refresh.setEnabled(True)
-            self.install_progress.hide()
+            restore_controls()
+            self.update_selection_count()
             self.main_status.setText(message)
             self._show_notice("Ошибка установки", message)
 
