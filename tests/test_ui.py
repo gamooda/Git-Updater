@@ -40,12 +40,77 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertEqual(window.nav_buttons[0].text(), "Запустить GMod")
         self.assertEqual(window.game_launch_button.text(), "ЗАПУСТИТЬ GARRY'S MOD")
         self.assertEqual(window.windowTitle(), "Git-Updater")
-        self.assertIs(window.welcome_overlay.parent(), window.pages)
-        self.assertIs(window.loading_overlay.parent(), window.pages)
+        self.assertIs(window.welcome_overlay.parent(), window.content_area)
+        self.assertIs(window.loading_overlay.parent(), window.content_area)
+        self.assertIs(window.modal_overlay.parent(), window.content_area)
+        self.assertEqual(window.welcome_overlay.geometry(), window.content_area.rect())
+        self.assertEqual(window.loading_overlay.geometry(), window.content_area.rect())
+        self.assertGreater(
+            window.content_area.geometry().top(),
+            window.title_bar.geometry().top(),
+        )
         self.assertFalse(hasattr(window.title_bar, "search"))
         self.assertFalse(hasattr(window.title_bar, "status"))
         self.assertEqual(window.sidebar.minimumWidth(), 238)
         self.assertEqual(window.sidebar.maximumWidth(), 238)
+        window.close()
+
+    def test_all_overlays_cover_body_but_not_title_bar(self):
+        window = MainWindow()
+        window.show()
+        self.app.processEvents()
+        window._sync_overlay_geometry()
+        for overlay in (window.welcome_overlay, window.loading_overlay, window.modal_overlay):
+            self.assertIs(overlay.parent(), window.content_area)
+            self.assertEqual(overlay.geometry(), window.content_area.rect())
+            self.assertEqual(overlay.geometry().size(), window.content_area.size())
+        self.assertGreater(
+            window.content_area.geometry().top(),
+            window.title_bar.geometry().top(),
+        )
+        window._show_modal("Подключение GitHub", "Проверка", [])
+        self.assertTrue(window.modal_overlay.isVisible())
+        self.assertEqual(window.modal_overlay.geometry(), window.content_area.rect())
+        window._hide_modal()
+        window.close()
+
+    def test_guest_auth_result_hides_all_blocking_overlays(self):
+        window = MainWindow()
+        window._set_loading(True, "Проверяю авторизацию...")
+        window.welcome_overlay.show()
+        window._auth_state_checked(False)
+        self.assertFalse(window.loading_overlay.isVisible())
+        self.assertFalse(window.welcome_overlay.isVisible())
+        self.assertFalse(window.modal_overlay.isVisible())
+        self.assertIn("Гость", window.sidebar_account_detail.text())
+        self.assertIn("доступны", window.main_status.text())
+        window.close()
+
+    def test_auth_failure_does_not_block_local_features(self):
+        window = MainWindow()
+        window._set_loading(True, "Проверяю авторизацию...")
+        window.welcome_overlay.show()
+        window._auth_state_failed("timeout")
+        self.assertFalse(window.loading_overlay.isVisible())
+        self.assertFalse(window.welcome_overlay.isVisible())
+        self.assertIn("Гость", window.sidebar_account_detail.text())
+        window.close()
+
+    def test_startup_auth_check_is_async_and_limited_to_four_seconds(self):
+        from unittest.mock import patch
+
+        window = MainWindow()
+        pending = []
+        window._run_async = lambda task, success, failure, on_progress=None: pending.append(task)
+        with patch.object(window.auth, "available", return_value=True):
+            with patch.object(window.auth, "is_authenticated", return_value=False) as auth_check:
+                window.initialize_auth()
+                self.assertEqual(len(pending), 1)
+                self.assertFalse(window.loading_overlay.isVisible())
+                self.assertFalse(window.welcome_overlay.isVisible())
+                self.assertFalse(window.modal_overlay.isVisible())
+                self.assertFalse(pending[0](lambda *args: None))
+                auth_check.assert_called_once_with(timeout=4)
         window.close()
 
     def test_gmod_map_completer_reads_bsp_files(self):
