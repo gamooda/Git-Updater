@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QCheckBox,
+    QFileDialog,
     QFileSystemModel,
     QFrame,
     QHBoxLayout,
@@ -570,6 +572,29 @@ QLabel#tutorialDescription {
     color: #8b949e;
     font-size: 11px;
 }
+QComboBox#gmodCombo {
+    color: #e6edf3;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 8px 9px;
+    min-height: 18px;
+}
+QComboBox#gmodCombo:hover {
+    border-color: #484f58;
+}
+QComboBox#gmodCombo::drop-down {
+    border: 0;
+    width: 24px;
+}
+QComboBox#gmodCombo QAbstractItemView {
+    color: #e6edf3;
+    background: #161b22;
+    border: 1px solid #30363d;
+    selection-background-color: #238636;
+    outline: none;
+    padding: 4px;
+}
 """
 
 
@@ -728,6 +753,9 @@ class MainWindow(QMainWindow):
         self._tree_request_id = 0
         self._tutorial_pending = False
         self.download_path = ""
+        self.gmod_addons_path = str(self.settings.value("gmod_addons_path", "", str) or "")
+        self.gmod_executable = None
+        self.game_launch_process = None
         self.folder_browser_mode = "download"
         self.pending_tracker = None
         self.tracked_addons = []
@@ -752,6 +780,10 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._load_saved_path()
+        if not self.gmod_addons_path and Path(self.download_path).name.casefold() == "addons":
+            self.gmod_addons_path = self.download_path
+            self.settings.setValue("gmod_addons_path", self.gmod_addons_path)
+        self._refresh_gmod_installation()
         self._load_tracked_addons()
         self.initialize_auth()
         if getattr(sys, "frozen", False):
@@ -782,10 +814,12 @@ class MainWindow(QMainWindow):
         self.repo_page = self._build_repository_page()
         self.tracked_page = self._build_tracked_page()
         self.history_page = self._build_history_page()
+        self.game_page = self._build_game_page()
         self.settings_page = self._build_settings_page()
         self.pages.addWidget(self.repo_page)
         self.pages.addWidget(self.tracked_page)
         self.pages.addWidget(self.history_page)
+        self.pages.addWidget(self.game_page)
         self.pages.addWidget(self.settings_page)
         body.addWidget(self.pages, 1)
         self.navigate(0)
@@ -832,7 +866,8 @@ class MainWindow(QMainWindow):
             ("Скачать из GitHub", "download", 0),
             ("Отслеживаемые аддоны", "folder-check", 1),
             ("История загрузок", "history", 2),
-            ("Настройки", "settings", 3)
+            ("Запустить GMod", "play", 3),
+            ("Настройки", "settings", 4)
         ]
 
         for title, icon_name, index in nav_items:
@@ -1106,6 +1141,118 @@ class MainWindow(QMainWindow):
         box.addWidget(self.history_list, 1)
         layout.addWidget(panel, 1)
         self.refresh_history()
+        return page
+
+    def _build_game_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 17, 20, 17)
+        layout.setSpacing(13)
+        layout.addLayout(self._page_heading(
+            "Запуск Garry's Mod",
+            "Настрой параметры запуска и открывай карту сразу из Git-Updater.",
+        ))
+
+        install_panel = QFrame()
+        install_panel.setObjectName("panel")
+        install_layout = QVBoxLayout(install_panel)
+        install_layout.setContentsMargins(14, 13, 14, 13)
+        install_layout.setSpacing(8)
+        install_layout.addWidget(label("ПАПКА ИГРЫ", "sectionTitle"))
+        install_layout.addWidget(label(
+            "Выбери именно папку addons внутри garrysmod. Приложение найдёт исполняемый файл игры уровнем выше.",
+            "pageSubtitle",
+            True,
+        ))
+
+        path_row = QHBoxLayout()
+        self.game_addons_path_edit = QLineEdit()
+        self.game_addons_path_edit.setReadOnly(True)
+        self.game_addons_path_edit.setPlaceholderText("Путь к .../garrysmod/addons")
+        path_row.addWidget(self.game_addons_path_edit, 1)
+        self.game_choose_path_button = button("Выбрать addons", "softButton", "folder", "#c9d1d9", 14)
+        self.game_choose_path_button.clicked.connect(self._choose_gmod_addons)
+        path_row.addWidget(self.game_choose_path_button)
+        install_layout.addLayout(path_row)
+
+        self.game_install_status = label("Папка игры не выбрана.", "tinyMuted", True)
+        install_layout.addWidget(self.game_install_status)
+        layout.addWidget(install_panel)
+
+        options_panel = QFrame()
+        options_panel.setObjectName("panel")
+        options_layout = QVBoxLayout(options_panel)
+        options_layout.setContentsMargins(14, 13, 14, 13)
+        options_layout.setSpacing(10)
+        options_layout.addWidget(label("ПАРАМЕТРЫ ЗАПУСКА", "sectionTitle"))
+
+        options_row = QHBoxLayout()
+        mode_box = QVBoxLayout()
+        mode_box.setSpacing(5)
+        mode_box.addWidget(label("РЕЖИМ ОКНА", "tinyMuted"))
+        self.game_mode_combo = QComboBox()
+        self.game_mode_combo.setObjectName("gmodCombo")
+        self.game_mode_combo.addItem("Полноэкранный", "fullscreen")
+        self.game_mode_combo.addItem("Оконный", "windowed")
+        mode_index = self.game_mode_combo.findData(str(self.settings.value("gmod_display_mode", "fullscreen", str)))
+        self.game_mode_combo.setCurrentIndex(max(0, mode_index))
+        mode_box.addWidget(self.game_mode_combo)
+        options_row.addLayout(mode_box, 1)
+
+        resolution_box = QVBoxLayout()
+        resolution_box.setSpacing(5)
+        resolution_box.addWidget(label("РАЗРЕШЕНИЕ", "tinyMuted"))
+        self.game_resolution_combo = QComboBox()
+        self.game_resolution_combo.setObjectName("gmodCombo")
+        self.game_resolution_combo.addItem("Автоматически", "")
+        for value in ("1280x720", "1366x768", "1600x900", "1920x1080", "2560x1440"):
+            width, height = value.split("x")
+            self.game_resolution_combo.addItem(f"{width} × {height}", value)
+        resolution_index = self.game_resolution_combo.findData(str(self.settings.value("gmod_resolution", "", str)))
+        self.game_resolution_combo.setCurrentIndex(max(0, resolution_index))
+        resolution_box.addWidget(self.game_resolution_combo)
+        options_row.addLayout(resolution_box, 1)
+        options_layout.addLayout(options_row)
+
+        map_box = QVBoxLayout()
+        map_box.setSpacing(5)
+        map_box.addWidget(label("КАРТА", "tinyMuted"))
+        self.game_map_edit = QLineEdit()
+        self.game_map_edit.setPlaceholderText("Например: gm_construct")
+        self.game_map_edit.setText(str(self.settings.value("gmod_map", "gm_construct", str) or "gm_construct"))
+        map_box.addWidget(self.game_map_edit)
+        options_layout.addLayout(map_box)
+
+        self.game_skip_intro = QCheckBox("Пропустить вступительное видео")
+        self.game_skip_intro.setChecked(self.settings.value("gmod_skip_intro", True, bool))
+        options_layout.addWidget(self.game_skip_intro)
+        layout.addWidget(options_panel)
+
+        steam_note = label(
+            "Важно: Garry's Mod использует Steamworks. Прямой запуск EXE не отключает проверку лицензии — установленный Steam-клиент и владение игрой всё равно нужны. Git-Updater не обходит DRM.",
+            "pageSubtitle",
+            True,
+        )
+        layout.addWidget(steam_note)
+
+        actions = QHBoxLayout()
+        actions.addStretch(1)
+        self.game_launch_button = button("▶  ЗАПУСТИТЬ GARRY'S MOD", "primaryButton")
+        self.game_launch_button.setMinimumWidth(245)
+        self.game_launch_button.setMinimumHeight(42)
+        self.game_launch_button.clicked.connect(self._launch_gmod)
+        self.game_launch_button.setEnabled(False)
+        actions.addWidget(self.game_launch_button)
+        layout.addLayout(actions)
+
+        self.game_status_label = label("Сначала укажи папку addons установленной игры.", "tinyMuted", True)
+        layout.addWidget(self.game_status_label)
+        layout.addStretch(1)
+
+        self.game_map_edit.textChanged.connect(self._save_gmod_preferences)
+        self.game_mode_combo.currentIndexChanged.connect(self._save_gmod_preferences)
+        self.game_resolution_combo.currentIndexChanged.connect(self._save_gmod_preferences)
+        self.game_skip_intro.toggled.connect(self._save_gmod_preferences)
         return page
 
     def _build_settings_page(self):
@@ -1460,7 +1607,7 @@ class MainWindow(QMainWindow):
             self.refresh_tracked_list()
         if index == 2:
             self.refresh_history()
-        if index == 3:
+        if index == 4:
             self.settings_path.setText(self.download_path)
             if self.user_info:
                 self.settings_account.setText(f"{self.user_info.get('login', '')} · Подключено")
@@ -1484,6 +1631,67 @@ class MainWindow(QMainWindow):
         self.settings_path.setText(self.download_path)
         self._update_onboarding_state()
         self.update_selection_count()
+
+    def _choose_gmod_addons(self):
+        current = self.gmod_addons_path or self.download_path or str(Path.home())
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            "Выбери папку garrysmod/addons",
+            current,
+            QFileDialog.Option.ShowDirsOnly,
+        )
+        if not selected:
+            return
+
+        self.gmod_addons_path = str(Path(selected).expanduser().resolve())
+        self.settings.setValue("gmod_addons_path", self.gmod_addons_path)
+        self._refresh_gmod_installation()
+
+    def _refresh_gmod_installation(self):
+        from git_updater.game_launcher import find_gmod_installation
+
+        self.gmod_executable = None
+        self.game_addons_path_edit.setText(self.gmod_addons_path)
+        try:
+            game_root, executable = find_gmod_installation(self.gmod_addons_path)
+        except (OSError, ValueError) as error:
+            self.game_install_status.setText(str(error))
+            self.game_launch_button.setEnabled(False)
+            return
+
+        self.gmod_executable = executable
+        self.game_install_status.setText(f"Найдена игра: {executable.name} · {game_root}")
+        self.game_launch_button.setEnabled(True)
+
+    def _save_gmod_preferences(self, *args):
+        if not hasattr(self, "game_map_edit"):
+            return
+        self.settings.setValue("gmod_map", self.game_map_edit.text().strip())
+        self.settings.setValue("gmod_display_mode", self.game_mode_combo.currentData())
+        self.settings.setValue("gmod_resolution", self.game_resolution_combo.currentData() or "")
+        self.settings.setValue("gmod_skip_intro", self.game_skip_intro.isChecked())
+
+    def _launch_gmod(self):
+        from git_updater.game_launcher import launch_gmod
+
+        self._save_gmod_preferences()
+        try:
+            process, game_root, executable, arguments = launch_gmod(
+                self.gmod_addons_path,
+                map_name=self.game_map_edit.text().strip(),
+                display_mode=self.game_mode_combo.currentData(),
+                resolution=self.game_resolution_combo.currentData() or "",
+                skip_intro=self.game_skip_intro.isChecked(),
+            )
+        except (OSError, ValueError, RuntimeError) as error:
+            self.game_status_label.setText(f"Не удалось запустить игру: {error}")
+            return
+
+        self.game_launch_process = process
+        map_name = self.game_map_edit.text().strip()
+        target = f" · карта {map_name}" if map_name else ""
+        self.game_status_label.setText(f"Команда запуска передана: {executable.name}{target}")
+        self.game_install_status.setText(f"Путь подтверждён: {game_root}")
 
     def choose_download_folder(self):
         self.folder_browser_mode = "download"
