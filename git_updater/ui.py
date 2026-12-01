@@ -2127,7 +2127,13 @@ class MainWindow(QMainWindow):
 
         path = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
         is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
-        checked = item.checkState(0) != Qt.CheckState.Unchecked
+        state = item.checkState(0)
+        if state == Qt.CheckState.PartiallyChecked:
+            self._sync_tree_check_states()
+            self.update_selection_count()
+            return
+
+        checked = state == Qt.CheckState.Checked
 
         if is_folder:
             descendants = self._descendant_file_paths(item)
