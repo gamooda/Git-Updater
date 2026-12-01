@@ -2,16 +2,33 @@ from pathlib import Path, PurePosixPath
 import os
 
 
-def install_files(api, repository, branch, file_paths, destination, progress):
+def install_files(api, repository, branch, file_paths, destination, progress, allowed_file_paths=None):
     root = Path(destination).expanduser().resolve()
     if not root.exists() or not root.is_dir():
         raise RuntimeError("Папка addons не существует или недоступна.")
+    if isinstance(file_paths, (str, bytes)):
+        raise RuntimeError("Установщик получил некорректный список файлов.")
 
+    requested_paths = tuple(file_paths)
+    if len(requested_paths) != len(set(requested_paths)):
+        raise RuntimeError("Список установки содержит повторяющиеся пути.")
+
+    allowed = None if allowed_file_paths is None else frozenset(allowed_file_paths)
     completed = 0
-    total = len(file_paths)
+    total = len(requested_paths)
     failures = []
 
-    for index, repository_path in enumerate(file_paths, start=1):
+    for index, repository_path in enumerate(requested_paths, start=1):
+        if not isinstance(repository_path, str):
+            failures.append(f"{repository_path}: путь должен быть строкой")
+            progress(index, total, str(repository_path))
+            continue
+
+        if allowed is not None and repository_path not in allowed:
+            failures.append(f"{repository_path}: файл отсутствует в подтверждённом дереве репозитория")
+            progress(index, total, repository_path)
+            continue
+
         pure_path = PurePosixPath(repository_path)
 
         invalid_parts = any(
