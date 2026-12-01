@@ -113,6 +113,39 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertIn("Выбрана папка: addons/ash_pistol/lua", window.selection_detail.text())
         window.close()
 
+    def test_nested_folder_selects_only_its_own_descendants(self):
+        window = MainWindow()
+        window.tree_loaded([
+            {"path": "addons", "type": "tree"},
+            {"path": "addons/ash_pistol", "type": "tree"},
+            {"path": "addons/ash_pistol/lua", "type": "tree"},
+            {"path": "addons/ash_pistol/lua/weapons", "type": "tree"},
+            {"path": "addons/ash_pistol/lua/weapons/weapon.lua", "type": "blob", "size": 100},
+            {"path": "addons/ash_pistol/materials", "type": "tree"},
+            {"path": "addons/ash_pistol/materials/weapon.vmt", "type": "blob", "size": 200},
+            {"path": "addons/ash_pistol/init.lua", "type": "blob", "size": 50}
+        ])
+
+        def find(parent, path):
+            for index in range(parent.childCount()):
+                child = parent.child(index)
+                if child.data(0, Qt.ItemDataRole.UserRole) == path:
+                    return child
+                found = find(child, path)
+                if found is not None:
+                    return found
+            return None
+
+        lua = find(window.tree.invisibleRootItem(), "addons/ash_pistol/lua")
+        lua.setCheckState(0, Qt.CheckState.Checked)
+
+        self.assertEqual(
+            window.selected_file_paths(),
+            ["addons/ash_pistol/lua/weapons/weapon.lua"]
+        )
+        self.assertEqual(window.selected_folders, {"addons/ash_pistol/lua"})
+        window.close()
+
     def test_selecting_single_file_does_not_mark_parent_folders_as_selected(self):
         window = MainWindow()
         window.tree_loaded([
