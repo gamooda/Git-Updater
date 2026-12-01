@@ -110,7 +110,7 @@ jobs:
           - Подтверждение пользователя перед загрузкой изменённых файлов.
           - Удалённые на GitHub файлы не удаляются с компьютера автоматически.
           - Обновление EXE с проверкой SHA-256 и перезапуском.
-          - Обновлённый интерфейс Qt6 и SVG-иконки.
+          - Обновлённый интерфейс Qt6 и SVG-иконки."
             if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release." }
           }
           & $gh release upload $tag "dist/Git-Updater.exe" "Git-Updater-Windows-x64.zip" --repo "gamooda/Git-Updater" --clobber
