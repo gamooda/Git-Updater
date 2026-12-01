@@ -5,7 +5,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QProcess, QDir
+from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QProcess, QDir, QStandardPaths
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
@@ -34,7 +34,8 @@ from PySide6.QtWidgets import (
 from git_updater.auth import GitHubAuth
 from git_updater.github_api import GitHubAPI
 from git_updater.icons import icon, pixmap
-from git_updater.installer import install_files
+from git_updater.downloader import build_download_mapping, download_files
+from git_updater.tracking import folder_snapshot, compare_snapshots, tracked_remote_paths
 from git_updater.workers import Worker
 from git_updater.updater import check_latest_release, download_update, launch_update
 from git_updater import APP_NAME, APP_VERSION, REPOSITORY_URL
@@ -726,7 +727,14 @@ class MainWindow(QMainWindow):
         self._tree_update = False
         self._tree_request_id = 0
         self._tutorial_pending = False
-        self.addons_path = ""
+        self.download_path = ""
+        self.folder_browser_mode = "download"
+        self.pending_tracker = None
+        self.tracked_addons = []
+        self._watch_checks = set()
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setInterval(300000)
+        self._watch_timer.timeout.connect(self.check_tracked_updates)
         self.selected_files = set()
         self.selected_folders = set()
         self.login_process = None
@@ -744,6 +752,7 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._load_saved_path()
+        self._load_tracked_addons()
         self.initialize_auth()
         if getattr(sys, "frozen", False):
             QTimer.singleShot(1600, self.check_for_updates)
@@ -771,9 +780,11 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.setObjectName("pageStack")
         self.repo_page = self._build_repository_page()
+        self.tracked_page = self._build_tracked_page()
         self.history_page = self._build_history_page()
         self.settings_page = self._build_settings_page()
         self.pages.addWidget(self.repo_page)
+        self.pages.addWidget(self.tracked_page)
         self.pages.addWidget(self.history_page)
         self.pages.addWidget(self.settings_page)
         body.addWidget(self.pages, 1)
@@ -818,9 +829,10 @@ class MainWindow(QMainWindow):
 
         self.nav_buttons = []
         nav_items = [
-            ("Репозитории", "repo", 0),
-            ("История установок", "history", 1),
-            ("Настройки", "settings", 2)
+            ("Скачать из GitHub", "download", 0),
+            ("Отслеживаемые аддоны", "folder-check", 1),
+            ("История загрузок", "history", 2),
+            ("Настройки", "settings", 3)
         ]
 
         for title, icon_name, index in nav_items:
@@ -838,7 +850,7 @@ class MainWindow(QMainWindow):
         path_layout = QVBoxLayout(path_card)
         path_layout.setContentsMargins(10, 9, 10, 9)
         path_layout.setSpacing(5)
-        path_layout.addWidget(label("ПАПКА УСТАНОВКИ", "sidebarCaption"))
+        path_layout.addWidget(label("ПАПКА ЗАГРУЗОК", "sidebarCaption"))
 
         self.sidebar_path = label("Путь не выбран", "tinyMuted", True)
         self.sidebar_path.setMaximumHeight(34)
@@ -846,7 +858,7 @@ class MainWindow(QMainWindow):
 
         change_path = button("Изменить", "flatButton", "folder", "#8b949e", 14)
         change_path.setFixedHeight(29)
-        change_path.clicked.connect(self.choose_addons_folder)
+        change_path.clicked.connect(self.choose_download_folder)
         path_layout.addWidget(change_path)
         layout.addWidget(path_card)
 
@@ -886,7 +898,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(20, 17, 20, 17)
         layout.setSpacing(13)
 
-        layout.addLayout(self._page_heading("Установка из GitHub", "Выбирай репозитории и устанавливай нужные папки прямо в Garry’s Mod."))
+        layout.addLayout(self._page_heading("Скачать из GitHub", "Выбирай любые файлы или папки из доступных репозиториев и сохраняй их на компьютер."))
         content = QHBoxLayout()
         content.setSpacing(12)
 
@@ -1000,9 +1012,14 @@ class MainWindow(QMainWindow):
         self.install_progress.hide()
         install_layout.addWidget(self.install_progress)
 
-        self.install_button = button("Установить выбранное", "primaryButton", "download", "#ffffff", 16)
+        self.track_folder_button = button("Отслеживать папку", "softButton", "folder-check", "#c9d1d9", 15)
+        self.track_folder_button.clicked.connect(self.track_selected_folder)
+        self.track_folder_button.setEnabled(False)
+        install_layout.addWidget(self.track_folder_button)
+
+        self.install_button = button("Скачать выбранное", "primaryButton", "download", "#ffffff", 16)
         self.install_button.setMinimumWidth(190)
-        self.install_button.clicked.connect(self.install_selected)
+        self.install_button.clicked.connect(self.download_selected)
         self.install_button.setEnabled(False)
         install_layout.addWidget(self.install_button)
 
@@ -1017,7 +1034,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(20, 17, 20, 17)
         layout.setSpacing(14)
-        layout.addLayout(self._page_heading("История установок", "Последние операции Git-Updater на этом компьютере."))
+        layout.addLayout(self._page_heading("История загрузок", "Последние операции скачивания файлов из GitHub."))
 
         panel = QFrame()
         panel.setObjectName("panel")
@@ -1026,7 +1043,7 @@ class MainWindow(QMainWindow):
         box.setSpacing(9)
 
         row = QHBoxLayout()
-        row.addWidget(label("ПОСЛЕДНИЕ ОПЕРАЦИИ", "sectionTitle"))
+        row.addWidget(label("ПОСЛЕДНИЕ ЗАГРУЗКИ", "sectionTitle"))
         row.addStretch(1)
         clear = button("Очистить историю", "flatButton", "trash", "#8b949e", 14)
         clear.clicked.connect(self.clear_history)
@@ -1052,8 +1069,8 @@ class MainWindow(QMainWindow):
         path_layout = QVBoxLayout(path_panel)
         path_layout.setContentsMargins(15, 14, 15, 14)
         path_layout.setSpacing(9)
-        path_layout.addWidget(label("ПАПКА УСТАНОВКИ", "sectionTitle"))
-        path_layout.addWidget(label("Папка Garry’s Mod addons. Она запоминается и используется для всех следующих установок.", "pageSubtitle", True))
+        path_layout.addWidget(label("ПАПКА ЗАГРУЗОК", "sectionTitle"))
+        path_layout.addWidget(label("Папка, в которую сохраняются выбранные файлы и папки из GitHub.", "pageSubtitle", True))
 
         self.settings_path = QLineEdit()
         self.settings_path.setReadOnly(True)
@@ -1062,7 +1079,7 @@ class MainWindow(QMainWindow):
         path_actions = QHBoxLayout()
         path_actions.addStretch(1)
         choose = button("Выбрать папку", "softButton", "folder", "#c9d1d9", 15)
-        choose.clicked.connect(self.choose_addons_folder)
+        choose.clicked.connect(self.choose_download_folder)
         path_actions.addWidget(choose)
         path_layout.addLayout(path_actions)
         layout.addWidget(path_panel)
@@ -1319,7 +1336,7 @@ class MainWindow(QMainWindow):
         self.welcome_path_label.setMinimumHeight(30)
         path_box.addWidget(self.welcome_path_label)
         self.welcome_path_button = button("Выбрать папку", "softButton", "folder", "#c9d1d9", 14)
-        self.welcome_path_button.clicked.connect(self.choose_addons_folder)
+        self.welcome_path_button.clicked.connect(self.choose_download_folder)
         path_box.addWidget(self.welcome_path_button)
 
         login_tile = QFrame()
@@ -1389,29 +1406,37 @@ class MainWindow(QMainWindow):
         for button_index, item in enumerate(self.nav_buttons):
             item.setChecked(button_index == index)
         if index == 1:
-            self.refresh_history()
+            self.refresh_tracked_list()
         if index == 2:
-            self.settings_path.setText(self.addons_path)
+            self.refresh_history()
+        if index == 3:
+            self.settings_path.setText(self.download_path)
             if self.user_info:
                 self.settings_account.setText(f"{self.user_info.get('login', '')} · Подключено")
             else:
                 self.settings_account.setText("Не подключён")
 
     def _load_saved_path(self):
-        path = self.settings.value("addons_path", "", str)
-        self.addons_path = path if path and Path(path).is_dir() else ""
+        path = self.settings.value("download_path", "", str)
+        if path and Path(path).is_dir():
+            self.download_path = str(Path(path).expanduser().resolve())
+        else:
+            default_path = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+            self.download_path = str(Path(default_path or (Path.home() / "Downloads")).expanduser())
+            Path(self.download_path).mkdir(parents=True, exist_ok=True)
         self._update_path_labels()
 
     def _update_path_labels(self):
-        display = self.addons_path or "Папка не выбрана"
+        display = self.download_path or "Папка не выбрана"
         self.sidebar_path.setText(display)
         self.welcome_path_label.setText(display)
-        self.settings_path.setText(self.addons_path)
+        self.settings_path.setText(self.download_path)
         self._update_onboarding_state()
         self.update_selection_count()
 
-    def choose_addons_folder(self):
-        start = self.addons_path or str(Path.home())
+    def choose_download_folder(self):
+        self.folder_browser_mode = "download"
+        start = self.download_path or str(Path.home())
         self.folder_drive_combo.blockSignals(True)
         self.folder_drive_combo.clear()
         drives = QDir.drives()
@@ -1429,8 +1454,8 @@ class MainWindow(QMainWindow):
         self.folder_drive_combo.blockSignals(False)
 
         self._show_modal(
-            "Выбор папки установки",
-            "Перейди к папке Garry’s Mod addons. Можно выбрать папку в дереве или вставить путь вручную.",
+            "Папка загрузок",
+            "Выбери папку, куда сохранять скачанные файлы. Можно выбрать папку в дереве или вставить путь вручную.",
             [
                 ("Отмена", self._hide_modal, "flatButton", "close"),
                 ("Использовать папку", self._accept_folder_browser, "primaryButton", "check"),
@@ -1493,29 +1518,34 @@ class MainWindow(QMainWindow):
     def _accept_folder_browser(self):
         raw_path = self.folder_path_edit.text().strip().strip('"')
         if not raw_path:
-            self.folder_browser_status.setText("Укажи путь к существующей папке.")
+            self.folder_browser_status.setText("Укажи путь к папке.")
             return
         path = Path(raw_path).expanduser()
+        if self.folder_browser_mode == "tracking":
+            try:
+                path.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                self.folder_browser_status.setText(f"Не удалось создать папку: {error}")
+                return
+            if not path.is_dir():
+                self.folder_browser_status.setText("Указанный путь не является папкой.")
+                return
+            tracker = self.pending_tracker
+            self.pending_tracker = None
+            self._hide_modal()
+            self._register_tracked_folder(tracker, path.resolve())
+            return
         if not path.is_dir():
             self.folder_browser_status.setText("Папка не найдена. Проверь путь.")
             return
-        path = path.resolve()
         self._hide_modal()
-        if path.name.lower() != "addons":
-            self._show_confirm(
-                "Проверка папки",
-                "Выбрана папка не с названием addons. Использовать её как папку установки?",
-                lambda: self._set_addons_path(path),
-                "Использовать",
-            )
-            return
-        self._set_addons_path(path)
+        self._set_download_path(path.resolve())
 
-    def _set_addons_path(self, path):
-        self.addons_path = str(Path(path).expanduser().resolve())
-        self.settings.setValue("addons_path", self.addons_path)
+    def _set_download_path(self, path):
+        self.download_path = str(Path(path).expanduser().resolve())
+        self.settings.setValue("download_path", self.download_path)
         self._update_path_labels()
-        self.main_status.setText(f"Папка установки: {self.addons_path}")
+        self.main_status.setText(f"Папка загрузок: {self.download_path}")
 
     def initialize_auth(self):
         if not self.auth.available():
