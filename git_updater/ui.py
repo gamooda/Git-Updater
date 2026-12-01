@@ -3,7 +3,7 @@ import re
 import subprocess
 import sys
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QProcess, QDir, QStandardPaths
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap, QDesktopServices
@@ -1365,7 +1365,7 @@ class MainWindow(QMainWindow):
         title = label("Добро пожаловать в Git-Updater", "welcomeTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         box.addWidget(title)
-        subtitle = label("Один раз настрой папку установки и подключи GitHub. Дальше устанавливай скрипты и аддоны в пару нажатий.", "welcomeText", True)
+        subtitle = label("Подключи GitHub и выбери папку загрузок. Скачивай отдельные файлы или целые папки; нужные аддоны можно отслеживать.", "welcomeText", True)
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         box.addWidget(subtitle)
 
@@ -1935,6 +1935,8 @@ class MainWindow(QMainWindow):
 
         self.set_status(True)
         self.populate_repositories()
+        self._watch_timer.start()
+        QTimer.singleShot(7000, self.check_tracked_updates)
         self.main_status.setText(f"GitHub: {username} · Репозиториев: {len(self.repositories)}")
         self._update_onboarding_state()
 
@@ -1964,7 +1966,7 @@ class MainWindow(QMainWindow):
         elif account_ready:
             self.welcome_status.setText("GitHub подключён. Можно скачивать файлы.")
         else:
-            self.welcome_status.setText("Выбери папку установки и подключи GitHub.")
+            self.welcome_status.setText("Подключи GitHub, чтобы скачивать файлы.")
 
     def finish_setup(self):
         if not self.download_path or not self.user_info:
@@ -1980,7 +1982,7 @@ class MainWindow(QMainWindow):
     def _render_tutorial(self):
         steps = (
             ("01 / 03", "Подключи GitHub", "Войди через официальный браузерный сценарий. Список доступных репозиториев появится автоматически."),
-            ("02 / 03", "Выбери репозиторий", "Открой нужный проект, раскрой папки и отмечай только те файлы, которые требуется установить."),
+            ("02 / 03", "Выбери репозиторий", "Открой репозиторий и отмечай файлы или папки, которые нужно скачать."),
             ("03 / 03", "Скачай файлы", "Git-Updater скачает только отмеченные файлы в выбранную папку. Существующие файлы будут заменены."),
         )
         marker, title, description = steps[self.tutorial_index]
@@ -2536,6 +2538,429 @@ class MainWindow(QMainWindow):
 
         self._run_async(task, success, failure, progress)
 
+    def _load_tracked_addons(self):
+        try:
+            records = json.loads(self.settings.value("tracked_addons", "[]"))
+            if not isinstance(records, list):
+                records = []
+        except (TypeError, ValueError):
+            records = []
+        self.tracked_addons = [
+            record for record in records
+            if isinstance(record, dict)
+            and record.get("id")
+            and record.get("repository")
+            and record.get("branch")
+            and record.get("folder")
+            and record.get("local_path")
+            and isinstance(record.get("snapshot", {}), dict)
+        ]
+
+    def _save_tracked_addons(self):
+        self.settings.setValue(
+            "tracked_addons",
+            json.dumps(self.tracked_addons, ensure_ascii=False),
+        )
+
+    def refresh_tracked_list(self):
+        if not hasattr(self, "tracked_list"):
+            return
+        selected = self._selected_tracker()
+        selected_id = selected.get("id") if selected else None
+        self.tracked_list.clear()
+
+        for tracker in self.tracked_addons:
+            pending = tracker.get("pending") or {}
+            changes = pending.get("changes") or {}
+            pending_count = len(changes.get("added", [])) + len(changes.get("modified", []))
+            removed_count = len(changes.get("removed", []))
+            status = tracker.get("status") or "Отслеживается"
+            if pending:
+                status = f"Есть изменения: {pending_count} файлов"
+                if removed_count:
+                    status += f", удалено в GitHub: {removed_count}"
+
+            title = f"{tracker.get('repository')}\n{tracker.get('branch')} · {tracker.get('folder')}"
+            detail = f"{status}\nЛокально: {tracker.get('local_path')}"
+            item = QListWidgetItem(f"{title}\n{detail}")
+            item.setData(Qt.ItemDataRole.UserRole, tracker.get("id"))
+            item.setToolTip(f"{tracker.get('repository')}\n{tracker.get('folder')}\n{tracker.get('local_path')}")
+            item.setIcon(icon("folder-check" if pending else "folder", "#e3b341" if pending else "#3fb950", 16))
+            item.setSizeHint(QSize(600, 82))
+            self.tracked_list.addItem(item)
+            if tracker.get("id") == selected_id:
+                self.tracked_list.setCurrentItem(item)
+
+        if not self.tracked_addons:
+            self.tracked_status.setText(
+                "Пока нет отслеживаемых папок. Выбери папку в режиме скачивания и нажми «Отслеживать папку»."
+            )
+        elif not self.github:
+            self.tracked_status.setText("Подключи GitHub, чтобы проверять изменения.")
+        else:
+            self.tracked_status.setText(
+                f"Отслеживается папок: {len(self.tracked_addons)} · автоматическая проверка раз в 5 минут."
+            )
+        self._update_tracked_actions()
+
+    def _selected_tracker(self):
+        if not hasattr(self, "tracked_list"):
+            return None
+        item = self.tracked_list.currentItem()
+        if item is None:
+            return None
+        tracker_id = item.data(Qt.ItemDataRole.UserRole)
+        return next((entry for entry in self.tracked_addons if entry.get("id") == tracker_id), None)
+
+    def _update_tracked_actions(self, row=-1):
+        tracker = self._selected_tracker()
+        pending = bool(tracker and tracker.get("pending"))
+        self.tracked_update_button.setEnabled(pending and bool(self.github))
+        self.tracked_remove_button.setEnabled(bool(tracker))
+        self.tracked_check_button.setEnabled(bool(self.github and self.tracked_addons))
+
+    def track_selected_folder(self):
+        if not self.github or not self.selected_repository:
+            return
+        files = self.selected_file_paths()
+        folders = tuple(self.selected_folders)
+        if len(folders) != 1:
+            self._show_notice(
+                "Выбери одну папку",
+                "Для отслеживания отметь галочкой ровно одну папку в дереве репозитория.",
+            )
+            return
+
+        folder = folders[0]
+        if not files or not all(path.startswith(folder + "/") for path in files):
+            self._show_notice(
+                "Папка не выбрана целиком",
+                "Для отслеживания папки выбери её целиком, без отдельных файлов за её пределами.",
+            )
+            return
+
+        tracker = {
+            "id": f"{self.selected_repository.get('full_name')}|{self.selected_repository.get('default_branch') or 'main'}|{folder}",
+            "repository": self.selected_repository.get("full_name", ""),
+            "branch": self.selected_repository.get("default_branch") or "main",
+            "folder": folder,
+        }
+        self.pending_tracker = tracker
+        self.folder_browser_mode = "tracking"
+
+        target = Path(self.download_path) / PurePosixPath(folder).name
+        start = target if target.is_dir() else target.parent
+        self.folder_drive_combo.blockSignals(True)
+        self.folder_drive_combo.clear()
+        for drive in QDir.drives():
+            drive_path = drive.absoluteFilePath()
+            self.folder_drive_combo.addItem(drive_path, drive_path)
+        drive_index = self._folder_drive_index(start.anchor or QDir.rootPath())
+        if drive_index >= 0:
+            self.folder_drive_combo.setCurrentIndex(drive_index)
+        self.folder_drive_combo.blockSignals(False)
+
+        self._show_modal(
+            "Отслеживание папки",
+            f"Git-Updater будет проверять папку {folder} в репозитории {tracker['repository']}.\n\nУкажи локальную папку, в которой уже находится этот аддон. При изменениях приложение сначала запросит подтверждение. Первая версия автоматически не скачивается.",
+            [
+                ("Отмена", self._hide_modal, "flatButton", "close"),
+                ("Отслеживать", self._accept_folder_browser, "primaryButton", "folder-check"),
+            ],
+        )
+        self.folder_browser_panel.show()
+        self._set_folder_browser_root(str(start))
+        self.folder_path_edit.setText(str(target))
+        self.folder_browser_status.setText("Выбранная локальная папка будет использоваться для обновлений.")
+        self.folder_browser_panel.show()
+
+    def _register_tracked_folder(self, tracker, local_path):
+        if not tracker or not self.github:
+            return
+        api = self.github
+        repository = tracker["repository"]
+        branch = tracker["branch"]
+        folder = tracker["folder"]
+        self.main_status.setText(f"Сохраняю контрольную версию {folder}...")
+
+        def task(progress):
+            entries = api.repository_tree(repository, branch)
+            snapshot = folder_snapshot(entries, folder)
+            if not snapshot:
+                raise RuntimeError("В выбранной папке не найдено файлов для отслеживания.")
+            return snapshot
+
+        def success(snapshot):
+            tracker_id = tracker["id"]
+            existing = next(
+                (entry for entry in self.tracked_addons if entry.get("id") == tracker_id),
+                None,
+            )
+            record = {
+                **tracker,
+                "local_path": str(local_path),
+                "snapshot": snapshot,
+                "pending": None,
+                "prompted": False,
+                "status": "Отслеживается",
+                "last_checked": datetime.now().isoformat(timespec="seconds"),
+            }
+            if existing:
+                self.tracked_addons[self.tracked_addons.index(existing)] = record
+            else:
+                self.tracked_addons.append(record)
+            self._save_tracked_addons()
+            self.refresh_tracked_list()
+            self.navigate(1)
+            self._show_notice(
+                "Папка отслеживается",
+                f"{folder} закреплена. Контрольная версия сохранена. Локальные файлы не скачивались и не заменялись.",
+            )
+            self.main_status.setText(f"Отслеживание включено: {folder}")
+
+        def failure(message):
+            self.main_status.setText(message)
+            self._show_notice("Не удалось включить отслеживание", message)
+
+        self._run_async(task, success, failure)
+
+    def check_tracked_updates(self):
+        if not self.github or not self.tracked_addons:
+            self._update_tracked_actions()
+            return
+
+        groups = {}
+        for tracker in self.tracked_addons:
+            key = (tracker.get("repository"), tracker.get("branch"))
+            groups.setdefault(key, []).append(dict(tracker))
+
+        api = self.github
+        for (repository, branch), trackers in groups.items():
+            group_key = f"{repository}|{branch}"
+            if group_key in self._watch_checks:
+                continue
+            self._watch_checks.add(group_key)
+
+            def task(progress, repository=repository, branch=branch, trackers=trackers):
+                entries = api.repository_tree(repository, branch)
+                return {
+                    tracker["id"]: folder_snapshot(entries, tracker["folder"])
+                    for tracker in trackers
+                }
+
+            def success(results, group_key=group_key):
+                self._watch_checks.discard(group_key)
+                for tracker_id, snapshot in results.items():
+                    self._tracked_snapshot_received(tracker_id, snapshot)
+
+            def failure(message, group_key=group_key, trackers=trackers):
+                self._watch_checks.discard(group_key)
+                for tracked in trackers:
+                    current = next((item for item in self.tracked_addons if item.get("id") == tracked["id"]), None)
+                    if current and not current.get("pending"):
+                        current["status"] = "Ошибка проверки: " + message
+                self._save_tracked_addons()
+                self.refresh_tracked_list()
+
+            self._run_async(task, success, failure)
+
+    def _tracked_snapshot_received(self, tracker_id, snapshot):
+        tracker = next(
+            (item for item in self.tracked_addons if item.get("id") == tracker_id),
+            None,
+        )
+        if tracker is None:
+            return
+
+        changes = compare_snapshots(tracker.get("snapshot", {}), snapshot)
+        has_changes = any(changes.values())
+        previous_pending = tracker.get("pending") or {}
+
+        if not has_changes:
+            if previous_pending:
+                tracker["pending"] = None
+                tracker["prompted"] = False
+                tracker["status"] = "Изменения в GitHub отменены"
+            else:
+                tracker["status"] = "Актуально"
+        else:
+            same_pending = previous_pending.get("snapshot") == snapshot
+            if not same_pending:
+                tracker["pending"] = {"snapshot": snapshot, "changes": changes}
+                tracker["prompted"] = False
+            counts = len(changes["added"]) + len(changes["modified"])
+            tracker["status"] = f"Есть изменения: {counts} файлов"
+            if changes["removed"]:
+                tracker["status"] += f", удалено в GitHub: {len(changes['removed'])}"
+
+        tracker["last_checked"] = datetime.now().isoformat(timespec="seconds")
+        self._save_tracked_addons()
+        self.refresh_tracked_list()
+
+        if tracker.get("pending") and not tracker.get("prompted") and not self.modal_overlay.isVisible():
+            QTimer.singleShot(250, lambda value=tracker_id: self._prompt_tracker_update(value))
+
+    def _prompt_tracker_update(self, tracker_id):
+        tracker = next(
+            (item for item in self.tracked_addons if item.get("id") == tracker_id),
+            None,
+        )
+        if tracker is None or not tracker.get("pending") or self.modal_overlay.isVisible():
+            return
+
+        pending = tracker["pending"]
+        changes = pending.get("changes") or {}
+        added = changes.get("added", [])
+        modified = changes.get("modified", [])
+        removed = changes.get("removed", [])
+        changed_paths = added + modified
+        preview = "\n".join(changed_paths[:12])
+        if len(changed_paths) > 12:
+            preview += f"\n… и ещё {len(changed_paths) - 12} файлов"
+        if not preview:
+            preview = "Файлы в папке удалены из GitHub."
+
+        message = (
+            f"Аддон: {tracker['folder']}\n"
+            f"Репозиторий: {tracker['repository']}\n\n"
+            f"Новых файлов: {len(added)}\n"
+            f"Изменённых файлов: {len(modified)}\n"
+            f"Удалённых в GitHub: {len(removed)}\n\n"
+            f"{preview}\n\n"
+            "Будут загружены только новые и изменённые файлы. Файлы, удалённые из GitHub, останутся на компьютере."
+        )
+        tracker["prompted"] = True
+        self._save_tracked_addons()
+        self._show_modal(
+            "Обнаружены изменения аддона",
+            message,
+            [
+                ("Позже", lambda: self._defer_tracker_update(tracker_id), "flatButton", "clock"),
+                ("Подтвердить замену", lambda: self._apply_tracked_update(tracker_id), "primaryButton", "download"),
+            ],
+        )
+
+    def _defer_tracker_update(self, tracker_id):
+        tracker = next((item for item in self.tracked_addons if item.get("id") == tracker_id), None)
+        if tracker:
+            tracker["prompted"] = True
+            self._save_tracked_addons()
+            self.refresh_tracked_list()
+        self._hide_modal()
+
+    def update_selected_tracker(self):
+        tracker = self._selected_tracker()
+        if tracker:
+            self._apply_tracked_update(tracker["id"])
+
+    def _apply_tracked_update(self, tracker_id):
+        tracker = next((item for item in self.tracked_addons if item.get("id") == tracker_id), None)
+        if tracker is None or not tracker.get("pending") or not self.github:
+            self._hide_modal()
+            return
+
+        pending = tracker["pending"]
+        changes = pending.get("changes") or {}
+        changed_paths = changes.get("added", []) + changes.get("modified", [])
+        new_snapshot = pending.get("snapshot") or {}
+        remote_map = tracked_remote_paths(tracker["folder"], changed_paths)
+        self._hide_modal()
+
+        if not remote_map:
+            tracker["snapshot"] = new_snapshot
+            tracker["pending"] = None
+            tracker["prompted"] = False
+            tracker["status"] = (
+                f"Актуально · удалённых в GitHub файлов: {len(changes.get('removed', []))}; "
+                "локальные копии сохранены"
+            )
+            self._save_tracked_addons()
+            self.refresh_tracked_list()
+            self._show_notice("Состояние обновлено", tracker["status"])
+            return
+
+        api = self.github
+        repository = {"full_name": tracker["repository"]}
+        branch = tracker["branch"]
+        destination = tracker["local_path"]
+        allowed = tuple(remote_map)
+        self.tracked_update_button.setEnabled(False)
+        self.tracked_check_button.setEnabled(False)
+        self.main_status.setText(f"Обновляю аддон {tracker['folder']}...")
+
+        def task(progress):
+            return download_files(
+                api,
+                repository,
+                branch,
+                remote_map,
+                destination,
+                progress,
+                allowed_file_paths=allowed,
+            )
+
+        def progress(current, total, path):
+            self.main_status.setText(f"Обновление аддона {current}/{total} · {path}")
+
+        def success(result):
+            if result["failures"]:
+                tracker["status"] = "Ошибка обновления"
+                self._save_tracked_addons()
+                self.refresh_tracked_list()
+                self.tracked_check_button.setEnabled(True)
+                details = "\n".join(result["failures"][:10])
+                self._show_notice(
+                    "Не все файлы обновлены",
+                    f"Скачано: {result['completed']} из {result['total']} файлов. Контрольная версия не изменена, чтобы можно было повторить попытку.\n\n{details}",
+                )
+                return
+
+            tracker["snapshot"] = new_snapshot
+            tracker["pending"] = None
+            tracker["prompted"] = False
+            removed = len(changes.get("removed", []))
+            tracker["status"] = "Актуально"
+            if removed:
+                tracker["status"] += f" · удалено в GitHub: {removed}, локальные файлы оставлены"
+            tracker["last_checked"] = datetime.now().isoformat(timespec="seconds")
+            self._save_tracked_addons()
+            self.refresh_tracked_list()
+            self.tracked_check_button.setEnabled(True)
+            self.main_status.setText(f"Аддон обновлён: {tracker['folder']}")
+            self._show_notice(
+                "Аддон обновлён",
+                f"Загружено изменённых и новых файлов: {result['completed']}. Удалённые на GitHub файлы не удалялись с компьютера.",
+            )
+
+        def failure(message):
+            self.tracked_check_button.setEnabled(True)
+            tracker["status"] = "Ошибка обновления: " + message
+            self._save_tracked_addons()
+            self.refresh_tracked_list()
+            self._show_notice("Ошибка обновления аддона", message)
+
+        self._run_async(task, success, failure, progress)
+
+    def remove_selected_tracker(self):
+        tracker = self._selected_tracker()
+        if tracker is None:
+            return
+        self._show_confirm(
+            "Открепить папку",
+            f"Перестать отслеживать {tracker['folder']} из {tracker['repository']}? Локальные файлы не будут удалены.",
+            lambda: self._remove_tracker(tracker["id"]),
+            "Открепить",
+        )
+
+    def _remove_tracker(self, tracker_id):
+        self.tracked_addons = [
+            item for item in self.tracked_addons
+            if item.get("id") != tracker_id
+        ]
+        self._save_tracked_addons()
+        self.refresh_tracked_list()
+        self._hide_modal()
+
     def add_history_record(self, record):
         try:
             records = json.loads(self.settings.value("download_history", "[]"))
@@ -2572,7 +2997,7 @@ class MainWindow(QMainWindow):
     def clear_history(self):
         self._show_confirm(
             "Очистить историю",
-            "Удалить историю установок на этом компьютере?",
+            "Удалить историю загрузок на этом компьютере?",
             self._clear_history_confirmed,
             "Очистить",
         )
