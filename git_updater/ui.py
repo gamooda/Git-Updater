@@ -724,6 +724,7 @@ class MainWindow(QMainWindow):
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(5)
         self._tree_update = False
+        self._tree_request_id = 0
         self._tutorial_pending = False
         self.addons_path = ""
         self.selected_files = set()
@@ -1937,6 +1938,7 @@ class MainWindow(QMainWindow):
         )
 
     def _disconnect_github_confirmed(self):
+        self._tree_request_id += 1
         try:
             self.auth.logout(self.user_info.get("login") if self.user_info else None)
         except (RuntimeError, subprocess.SubprocessError, OSError) as error:
@@ -2025,12 +2027,19 @@ class MainWindow(QMainWindow):
                 self.select_repository(repository)
 
     def select_repository(self, repository):
+        self._tree_request_id += 1
+        request_id = self._tree_request_id
+        repository = dict(repository)
+        repository_name = repository.get("full_name", "")
+        branch = repository.get("default_branch") or "main"
+        api = self.github
+
         self.selected_repository = repository
         self.selected_files.clear()
         self.selected_folders.clear()
-        self.repo_title.setText(repository.get("full_name", "Репозиторий"))
+        self.repo_title.setText(repository_name or "Репозиторий")
         self.repo_description.setText(repository.get("description") or "Нет описания")
-        self.branch_badge.setText(f"BRANCH · {repository.get('default_branch') or 'main'}")
+        self.branch_badge.setText(f"BRANCH · {branch}")
         self.tree.clear()
         self.tree_entries = []
         self.tree_entry_map = {}
@@ -2038,13 +2047,29 @@ class MainWindow(QMainWindow):
         self.update_selection_count()
         self.selection_count.setText("Загружаю содержимое...")
         self.selection_detail.setText("Получаю дерево файлов из GitHub")
-        self.main_status.setText(f"Загружаю {repository.get('full_name')}...")
+        self.main_status.setText(f"Загружаю {repository_name}...")
+
+        def is_current_request():
+            current = self.selected_repository or {}
+            return (
+                request_id == self._tree_request_id
+                and current.get("full_name") == repository_name
+            )
 
         def task(progress):
-            branch = repository.get("default_branch") or "main"
-            return self.github.repository_tree(repository["full_name"], branch)
+            if api is None:
+                raise RuntimeError("GitHub не подключён.")
+            return api.repository_tree(repository_name, branch)
 
-        self._run_async(task, self.tree_loaded, self.tree_failed)
+        def success(entries):
+            if is_current_request():
+                self.tree_loaded(entries)
+
+        def failure(message):
+            if is_current_request():
+                self.tree_failed(message)
+
+        self._run_async(task, success, failure)
 
     def refresh_tree(self):
         if self.selected_repository:
