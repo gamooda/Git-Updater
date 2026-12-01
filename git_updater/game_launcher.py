@@ -58,9 +58,9 @@ def build_gmod_arguments(executable, map_name="", display_mode="fullscreen", res
             raise ValueError("Разрешение выходит за допустимые пределы.")
         arguments.extend(("-w", str(width), "-h", str(height)))
 
-    normalized_map = str(map_name or "").strip().replace("\\", "/")
+    normalized_map = str(map_name or "").strip()
     if normalized_map:
-        if not MAP_PATTERN.fullmatch(normalized_map) or any(part in ("", ".", "..") for part in normalized_map.split("/")):
+        if "\\" in normalized_map or not MAP_PATTERN.fullmatch(normalized_map) or any(part in ("", ".", "..") for part in normalized_map.split("/")):
             raise ValueError("Некорректное имя карты. Используй латинские буквы, цифры, дефис, точку или подчёркивание.")
         arguments.extend(("+map", normalized_map))
 
