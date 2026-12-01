@@ -6,7 +6,11 @@ from git_updater.installer import install_files
 
 
 class FakeAPI:
+    def __init__(self):
+        self.downloaded = []
+
     def download_file(self, full_name, branch, path):
+        self.downloaded.append(path)
         return f"downloaded:{full_name}:{branch}:{path}".encode("utf-8")
 
 
@@ -69,6 +73,27 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.progress[-1][0], 2)
         self.assertEqual(self.progress[-1][1], 2)
 
+
+    def test_downloads_only_paths_in_confirmed_selection_snapshot(self):
+        selected = "addons/ash_pistol/lua/weapons/weapon.lua"
+        unselected = "addons/ash_pistol/materials/weapon.vmt"
+
+        result = install_files(
+            self.api,
+            self.repository,
+            "main",
+            [selected, unselected],
+            self.destination,
+            lambda current, total, path: self.progress.append((current, total, path)),
+            allowed_file_paths={selected},
+        )
+
+        self.assertEqual(result["completed"], 1)
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(len(result["failures"]), 1)
+        self.assertEqual(self.api.downloaded, [selected])
+        self.assertTrue((self.destination / "ash_pistol/lua/weapons/weapon.lua").is_file())
+        self.assertFalse((self.destination / "ash_pistol/materials/weapon.vmt").exists())
 
 if __name__ == "__main__":
     unittest.main()
