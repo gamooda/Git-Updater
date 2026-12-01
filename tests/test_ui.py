@@ -23,8 +23,8 @@ class DesktopInterfaceTests(unittest.TestCase):
 
     def test_main_window_has_full_navigation(self):
         window = MainWindow()
-        self.assertEqual(window.pages.count(), 3)
-        self.assertEqual(len(window.nav_buttons), 3)
+        self.assertEqual(window.pages.count(), 4)
+        self.assertEqual(len(window.nav_buttons), 4)
         self.assertEqual(window.windowTitle(), "Git-Updater")
         self.assertIsNotNone(window.welcome_overlay.parent())
         self.assertTrue(hasattr(window.title_bar, "search"))
@@ -222,7 +222,7 @@ class DesktopInterfaceTests(unittest.TestCase):
     def test_saved_install_directory_is_reflected(self):
         window = MainWindow()
         with tempfile.TemporaryDirectory() as directory:
-            window.addons_path = directory
+            window.download_path = directory
             window._update_path_labels()
             self.assertEqual(window.sidebar_path.text(), directory)
             self.assertEqual(window.settings_path.text(), directory)
@@ -246,7 +246,7 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertEqual(window.selected_files, {"addons/example/one.lua"})
         window.close()
 
-    def test_install_confirmation_uses_exact_checked_file_snapshot(self):
+    def test_download_confirmation_uses_exact_file_and_direct_destination(self):
         window = MainWindow()
         window.tree_loaded([
             {"path": "addons", "type": "tree"},
@@ -267,24 +267,33 @@ class DesktopInterfaceTests(unittest.TestCase):
             captured["message"] = message
             captured["callback"] = callback
 
-        def fake_start(files, repository, branch, destination, allowed_file_paths):
-            captured["files"] = files
+        def fake_start(file_map, repository, branch, destination, allowed_file_paths):
+            captured["file_map"] = file_map
             captured["allowed_file_paths"] = allowed_file_paths
+            captured["destination"] = destination
 
         with tempfile.TemporaryDirectory() as directory:
-            window.addons_path = directory
+            window.download_path = directory
             window._show_confirm = fake_confirm
-            window._start_install = fake_start
-            window.install_selected()
+            window._start_download = fake_start
+            window.download_selected()
             captured["callback"]()
 
-        self.assertEqual(captured["files"], ("addons/example/one.lua",))
-        self.assertIn("addons/example/one.lua", captured["message"])
-        self.assertNotIn("addons/example/two.lua", captured["message"])
+        self.assertEqual(captured["file_map"], {"addons/example/one.lua": "one.lua"})
+        self.assertIn("one.lua", captured["message"])
+        self.assertNotIn("two.lua", captured["message"])
         self.assertEqual(
             set(captured["allowed_file_paths"]),
             {"addons/example/one.lua", "addons/example/two.lua"}
         )
+        self.assertEqual(captured["destination"], directory)
+        window.close()
+
+    def test_download_page_has_no_gmod_specific_destination(self):
+        window = MainWindow()
+        self.assertEqual(window.download_path.split("/")[-1].lower(), "downloads")
+        self.assertNotIn("addons_path", window.settings.allKeys())
+        self.assertEqual(window.pages.count(), 4)
         window.close()
 
     def test_out_of_order_repository_tree_responses_are_ignored(self):
