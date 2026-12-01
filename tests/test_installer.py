@@ -107,12 +107,11 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(len(result["failures"]), 1)
 
     def test_rejects_duplicate_output_names(self):
-        result = self.download({
-            "repo/one.lua": "one.lua",
-            "repo/nested/one.lua": "one.lua",
-        })
-        self.assertEqual(result["completed"], 0)
-        self.assertEqual(len(result["failures"]), 0)
+        with self.assertRaises(RuntimeError):
+            self.download({
+                "repo/one.lua": "one.lua",
+                "repo/nested/one.lua": "one.lua",
+            })
         self.assertEqual(self.api.downloaded, [])
 
     def test_replaces_existing_file(self):
