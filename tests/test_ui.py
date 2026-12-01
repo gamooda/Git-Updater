@@ -287,5 +287,39 @@ class DesktopInterfaceTests(unittest.TestCase):
         )
         window.close()
 
+    def test_out_of_order_repository_tree_responses_are_ignored(self):
+        window = MainWindow()
+        window.github = object()
+        pending = []
+
+        def capture_worker(task, on_success, on_failure, on_progress=None):
+            pending.append((task, on_success, on_failure))
+
+        window._run_async = capture_worker
+        repository_a = {"full_name": "owner/repository-a", "default_branch": "main"}
+        repository_b = {"full_name": "owner/repository-b", "default_branch": "main"}
+
+        window.select_repository(repository_a)
+        window.select_repository(repository_b)
+
+        pending[1][1]([
+            {"path": "addons", "type": "tree"},
+            {"path": "addons/repository_b", "type": "tree"},
+            {"path": "addons/repository_b/selected.lua", "type": "blob", "size": 20}
+        ])
+        pending[0][1]([
+            {"path": "addons", "type": "tree"},
+            {"path": "addons/repository_a", "type": "tree"},
+            {"path": "addons/repository_a/old.lua", "type": "blob", "size": 30}
+        ])
+
+        self.assertEqual(window.selected_repository["full_name"], "owner/repository-b")
+        self.assertEqual(
+            set(window.tree_entry_map),
+            {"addons/repository_b/selected.lua"}
+        )
+        self.assertEqual(window.repo_title.text(), "owner/repository-b")
+        window.close()
+
 if __name__ == "__main__":
     unittest.main()
