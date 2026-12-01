@@ -76,6 +76,8 @@ class DesktopInterfaceTests(unittest.TestCase):
 
     def test_guest_auth_result_hides_all_blocking_overlays(self):
         window = MainWindow()
+        window.show()
+        self.app.processEvents()
         window._set_loading(True, "Проверяю авторизацию...")
         window.welcome_overlay.show()
         window._auth_state_checked(False)
@@ -88,6 +90,8 @@ class DesktopInterfaceTests(unittest.TestCase):
 
     def test_auth_failure_does_not_block_local_features(self):
         window = MainWindow()
+        window.show()
+        self.app.processEvents()
         window._set_loading(True, "Проверяю авторизацию...")
         window.welcome_overlay.show()
         window._auth_state_failed("timeout")
@@ -100,6 +104,8 @@ class DesktopInterfaceTests(unittest.TestCase):
         from unittest.mock import patch
 
         window = MainWindow()
+        window.show()
+        self.app.processEvents()
         pending = []
         window._run_async = lambda task, success, failure, on_progress=None: pending.append(task)
         with patch.object(window.auth, "available", return_value=True):
