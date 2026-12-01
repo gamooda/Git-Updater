@@ -1999,16 +1999,30 @@ class MainWindow(QMainWindow):
             self.welcome_overlay.show()
             return
 
-        if self.auth.is_authenticated():
+        self._run_async(
+            lambda progress: self.auth.is_authenticated(),
+            self._auth_state_checked,
+            self._auth_state_failed,
+        )
+
+    def _auth_state_checked(self, authenticated):
+        if authenticated:
             self.set_status(True, "ПРОВЕРКА АККАУНТА")
-            self._set_loading(True, "Авторизация найдена. Загружаю профиль и репозитории...")
             self.load_profile()
-        else:
-            self._set_loading(False)
-            self.set_status(False)
-            self.welcome_overlay.show()
-            if self.download_path:
-                self.main_status.setText("Папка загрузок сохранена. Подключи GitHub.")
+            return
+
+        self._set_loading(False)
+        self.set_status(False)
+        self.welcome_overlay.show()
+        if self.download_path:
+            self.main_status.setText("Папка загрузок сохранена. Подключи GitHub.")
+
+    def _auth_state_failed(self, message):
+        self._set_loading(False)
+        self.set_status(False)
+        self.welcome_account_label.setText("Не удалось проверить авторизацию")
+        self.welcome_status.setText(str(message))
+        self.welcome_overlay.show()
 
     def set_status(self, connected, text=None):
         self.sidebar_account_detail.setText(text or ("Подключён" if connected else "Не подключён"))
@@ -2291,19 +2305,9 @@ class MainWindow(QMainWindow):
         self.pool.start(worker)
 
     def load_profile(self):
-        try:
-            token = self.auth.token()
-        except (RuntimeError, subprocess.SubprocessError, OSError) as error:
-            self._set_loading(False)
-            self.welcome_status.setText(str(error))
-            self.welcome_login_button.setEnabled(True)
-            self.welcome_login_button.setText("Повторить подключение")
-            self.welcome_overlay.show()
-            return
-
-        api = GitHubAPI(token)
-
         def task(progress):
+            token = self.auth.token()
+            api = GitHubAPI(token)
             user = api.current_user()
             repositories = api.repositories()
             avatar = api.avatar(user.get("avatar_url", "")) if user.get("avatar_url") else b""
