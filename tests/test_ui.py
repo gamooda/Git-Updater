@@ -7,6 +7,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt, QSize
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QSizeGrip
 
 from git_updater.icons import icon
@@ -73,6 +74,10 @@ class DesktopInterfaceTests(unittest.TestCase):
         window = MainWindow()
         window._set_loading(True, "Загружаю...")
         self.assertTrue(window.loading_progress._timer.isActive())
+        window.loading_progress.resize(390, 7)
+        canvas = QPixmap(390, 7)
+        canvas.fill(Qt.GlobalColor.transparent)
+        window.loading_progress.render(canvas)
         window._set_loading(False)
         self.assertFalse(window.loading_progress._timer.isActive())
         window.close()
