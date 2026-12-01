@@ -1,8 +1,16 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
-from git_updater.game_launcher import build_gmod_arguments, find_gmod_installation, launch_gmod
+from git_updater.game_launcher import (
+    build_gmod_arguments,
+    find_gmod_installation,
+    find_gmod_maps,
+    is_process_running,
+    launch_gmod,
+)
 
 
 class GameLauncherTests(unittest.TestCase):
@@ -28,6 +36,16 @@ class GameLauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 find_gmod_installation(game_root / "garrysmod")
 
+    def test_finds_nested_hl2_executable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            game_root, addons, executable = self.make_install(
+                temporary,
+                "garrysmod/bin/win64/hl2.exe",
+            )
+            found_root, found_executable = find_gmod_installation(addons)
+            self.assertEqual(found_root, game_root.resolve())
+            self.assertEqual(found_executable, executable.resolve())
+
     def test_falls_back_to_hl2_executable(self):
         with tempfile.TemporaryDirectory() as temporary:
             game_root, addons, executable = self.make_install(temporary, "hl2.exe")
@@ -37,18 +55,33 @@ class GameLauncherTests(unittest.TestCase):
             self.assertIn("-game", arguments)
             self.assertIn("garrysmod", arguments)
 
-    def test_builds_fullscreen_map_arguments(self):
+    def test_scans_bsp_files_from_maps_folder(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            game_root, addons, executable = self.make_install(temporary)
+            maps = game_root / "garrysmod" / "maps"
+            (maps / "workshop").mkdir(parents=True)
+            (maps / "gm_construct.bsp").write_bytes(b"")
+            (maps / "gm_flatgrass.bsp").write_bytes(b"")
+            (maps / "workshop" / "rp_city.bsp").write_bytes(b"")
+            (maps / "not_a_map.txt").write_text("x", encoding="utf-8")
+
+            self.assertEqual(
+                find_gmod_maps(addons),
+                ["gm_construct", "gm_flatgrass", "workshop/rp_city"],
+            )
+
+    def test_builds_fullscreen_map_arguments_without_intro_switch(self):
         arguments = build_gmod_arguments(
             Path("gmod.exe"),
             map_name="gm_construct",
             display_mode="fullscreen",
             resolution="1920x1080",
-            skip_intro=True,
         )
         self.assertEqual(
             arguments,
-            ["-steam", "-fullscreen", "-w", "1920", "-h", "1080", "+map", "gm_construct", "-novid"],
+            ["-steam", "-fullscreen", "-w", "1920", "-h", "1080", "+map", "gm_construct"],
         )
+        self.assertNotIn("-novid", arguments)
 
     def test_builds_windowed_arguments_without_forced_resolution(self):
         arguments = build_gmod_arguments(
@@ -70,17 +103,34 @@ class GameLauncherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_gmod_arguments(Path("gmod.exe"), resolution="99999x1")
 
-    def test_launch_builds_steam_url_with_selected_map_and_video_options(self):
+    def test_launch_builds_steam_url_with_selected_map_and_display_options(self):
         with tempfile.TemporaryDirectory() as temporary:
             game_root, addons, executable = self.make_install(temporary)
             returned_root, returned_executable, arguments, launch_url = launch_gmod(
                 addons,
                 map_name="gm_construct",
+                display_mode="windowed",
                 resolution="1280x720",
             )
             self.assertEqual(returned_root, game_root.resolve())
             self.assertEqual(returned_executable, executable.resolve())
             self.assertEqual(arguments[arguments.index("+map") + 1], "gm_construct")
+            self.assertIn("-windowed", arguments)
             self.assertTrue(launch_url.startswith("steam://run/4000//"))
             self.assertIn("%20+map%20gm_construct", launch_url)
             self.assertIn("-w%201280%20-h%20720", launch_url)
+            self.assertNotIn("-novid", arguments)
+
+    def test_detects_running_process_name(self):
+        stdout = (
+            '"steam.exe","1234","Console","1","10 K"\r\n'
+            if os.name == "nt"
+            else "steam.exe\n"
+        )
+        with patch("git_updater.game_launcher.subprocess.run", return_value=Mock(returncode=0, stdout=stdout)):
+            self.assertTrue(is_process_running("steam.exe"))
+            self.assertFalse(is_process_running("gmod.exe"))
+
+
+if __name__ == "__main__":
+    unittest.main()
