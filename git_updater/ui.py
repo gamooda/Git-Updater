@@ -900,10 +900,13 @@ class MainWindow(QMainWindow):
         self.title_bar = TitleBar(self)
         outer.addWidget(self.title_bar)
 
-        body = QHBoxLayout()
+        self.content_area = QFrame(shell)
+        self.content_area.setObjectName("contentArea")
+        self.content_area.setFrameShape(QFrame.Shape.NoFrame)
+        body = QHBoxLayout(self.content_area)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
-        outer.addLayout(body, 1)
+        outer.addWidget(self.content_area, 1)
 
         self.sidebar = self._build_sidebar()
         body.addWidget(self.sidebar)
@@ -921,17 +924,17 @@ class MainWindow(QMainWindow):
         body.addWidget(self.pages, 1)
         self.navigate(0)
 
-        self.welcome_overlay = self._build_welcome_overlay(self.pages)
+        self.welcome_overlay = self._build_welcome_overlay(self.content_area)
         self.welcome_overlay.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.welcome_overlay.setGeometry(self.pages.rect())
+        self.welcome_overlay.setGeometry(self.content_area.rect())
         self.welcome_overlay.hide()
 
-        self.loading_overlay = self._build_loading_overlay(self.pages)
-        self.loading_overlay.setGeometry(self.pages.rect())
+        self.loading_overlay = self._build_loading_overlay(self.content_area)
+        self.loading_overlay.setGeometry(self.content_area.rect())
         self.loading_overlay.hide()
 
-        self.modal_overlay = self._build_modal_overlay(shell)
-        self.modal_overlay.setGeometry(shell.rect())
+        self.modal_overlay = self._build_modal_overlay(self.content_area)
+        self.modal_overlay.setGeometry(self.content_area.rect())
         self.modal_overlay.hide()
 
 
@@ -1539,7 +1542,7 @@ class MainWindow(QMainWindow):
             item.setMinimumHeight(36)
             item.clicked.connect(lambda checked=False, action=callback: action())
             self.modal_actions.addWidget(item)
-        self.modal_overlay.setGeometry(self.centralWidget().rect())
+        self.modal_overlay.setGeometry(self.content_area.rect())
         self.modal_overlay.show()
         self.modal_overlay.raise_()
 
@@ -1600,7 +1603,7 @@ class MainWindow(QMainWindow):
             return
         if detail:
             self.loading_detail.setText(detail)
-        self.loading_overlay.setGeometry(self.pages.rect())
+        self.loading_overlay.setGeometry(self.content_area.rect())
         self.loading_overlay.setVisible(bool(visible))
         self.loading_progress.set_active(bool(visible))
         if visible:
@@ -1692,12 +1695,17 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, "welcome_overlay") and hasattr(self, "pages"):
-            self.welcome_overlay.setGeometry(self.pages.rect())
-        if hasattr(self, "loading_overlay") and hasattr(self, "pages"):
-            self.loading_overlay.setGeometry(self.pages.rect())
-        if hasattr(self, "modal_overlay") and self.centralWidget():
-            self.modal_overlay.setGeometry(self.centralWidget().rect())
+        if hasattr(self, "content_area"):
+            QTimer.singleShot(0, self._sync_overlay_geometry)
+
+    def _sync_overlay_geometry(self):
+        if not hasattr(self, "content_area"):
+            return
+        geometry = self.content_area.rect()
+        for overlay_name in ("welcome_overlay", "loading_overlay", "modal_overlay"):
+            overlay = getattr(self, overlay_name, None)
+            if overlay is not None:
+                overlay.setGeometry(geometry)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -2138,40 +2146,50 @@ class MainWindow(QMainWindow):
         self.main_status.setText(f"Папка загрузок: {self.download_path}")
 
     def initialize_auth(self):
-        self._set_loading(True, "Проверяю сохранённую авторизацию...")
+        self._set_loading(False)
+        self.welcome_overlay.hide()
         if not self.auth.available():
-            self._set_loading(False)
-            self.set_status(False, "GITHUB CLI НЕ НАЙДЕН")
-            self.welcome_account_label.setText("В сборке отсутствует GitHub CLI.")
+            self.set_status(False, "Гость / Не подключён")
+            self.welcome_account_label.setText("GitHub CLI не найден.")
             self.welcome_login_button.setEnabled(False)
-            self.welcome_status.setText("Сборка приложения не содержит компонент авторизации.")
-            self.welcome_overlay.show()
+            self.welcome_status.setText("Авторизация недоступна. Локальные функции работают.")
+            self.settings_account.setText("GitHub CLI не найден")
+            self.main_status.setText("Гость · Локальные функции доступны.")
             return
 
+        self.set_status(False, "Проверка GitHub...")
         self._run_async(
-            lambda progress: self.auth.is_authenticated(),
+            lambda progress: self.auth.is_authenticated(timeout=4),
             self._auth_state_checked,
             self._auth_state_failed,
         )
 
     def _auth_state_checked(self, authenticated):
+        self._set_loading(False)
         if authenticated:
-            self.set_status(True, "ПРОВЕРКА АККАУНТА")
+            self.set_status(True, "ЗАГРУЗКА АККАУНТА")
             self.load_profile()
             return
 
-        self._set_loading(False)
-        self.set_status(False)
-        self.welcome_overlay.show()
-        if self.download_path:
-            self.main_status.setText("Папка загрузок сохранена. Подключи GitHub.")
+        self.welcome_overlay.hide()
+        self.set_status(False, "Гость / Не подключён")
+        self.settings_account.setText("Гость / Не подключён")
+        self.settings_login_button.setEnabled(True)
+        self.welcome_account_label.setText("Аккаунт не подключён")
+        self.welcome_login_button.setEnabled(True)
+        self.welcome_login_button.setText("Подключить GitHub")
+        self.welcome_status.setText("GitHub не подключён. Локальные функции доступны.")
+        self.main_status.setText("Гость · Локальные функции доступны.")
 
     def _auth_state_failed(self, message):
         self._set_loading(False)
-        self.set_status(False)
+        self.welcome_overlay.hide()
+        self.set_status(False, "Гость / Не подключён")
+        self.settings_account.setText("Гость / Не подключён")
+        self.settings_login_button.setEnabled(True)
         self.welcome_account_label.setText("Не удалось проверить авторизацию")
         self.welcome_status.setText(str(message))
-        self.welcome_overlay.show()
+        self.main_status.setText("Гость · Локальные функции доступны.")
 
     def set_status(self, connected, text=None):
         self.sidebar_account_detail.setText(text or ("Подключён" if connected else "Не подключён"))
@@ -2527,13 +2545,18 @@ class MainWindow(QMainWindow):
 
     def profile_failed(self, message):
         self._set_loading(False)
-        self.set_status(False)
-        self.welcome_status.setText(message)
+        self.github = None
+        self.user_info = None
+        self.repositories = []
+        self.set_status(False, "Гость / Не подключён")
+        self.settings_account.setText("Гость / Не подключён")
+        self.welcome_status.setText(str(message))
         self.welcome_account_label.setText("Не удалось получить профиль")
         self.welcome_login_button.setEnabled(True)
         self.welcome_login_button.setText("Повторить подключение")
         self.settings_login_button.setEnabled(True)
-        self.welcome_overlay.show()
+        self.welcome_overlay.hide()
+        self.main_status.setText("Гость · Локальные функции доступны.")
 
     def _update_onboarding_state(self):
         path_ready = bool(self.download_path and Path(self.download_path).is_dir())
