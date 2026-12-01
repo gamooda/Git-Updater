@@ -23,16 +23,55 @@ class DesktopInterfaceTests(unittest.TestCase):
 
     def test_main_window_has_full_navigation(self):
         window = MainWindow()
-        self.assertEqual(window.pages.count(), 5)
-        self.assertEqual(len(window.nav_buttons), 5)
-        self.assertEqual(window.game_launch_button.text(), "▶  ЗАПУСТИТЬ GARRY'S MOD")
-        self.assertFalse(window.game_launch_button.isEnabled())
+        self.assertEqual(window.pages.count(), 4)
+        self.assertEqual(len(window.nav_buttons), 4)
+        self.assertEqual(window.nav_buttons[0].text(), "Запустить GMod")
+        self.assertEqual(window.game_launch_button.text(), "ЗАПУСТИТЬ GARRY'S MOD")
         self.assertEqual(window.windowTitle(), "Git-Updater")
-        self.assertIsNotNone(window.welcome_overlay.parent())
-        self.assertTrue(hasattr(window.title_bar, "search"))
+        self.assertIs(window.welcome_overlay.parent(), window.pages)
+        self.assertIs(window.loading_overlay.parent(), window.pages)
+        self.assertFalse(hasattr(window.title_bar, "search"))
         self.assertFalse(hasattr(window.title_bar, "status"))
         self.assertEqual(window.sidebar.minimumWidth(), 238)
         self.assertEqual(window.sidebar.maximumWidth(), 238)
+        window.close()
+
+    def test_gmod_map_completer_reads_bsp_files(self):
+        window = MainWindow()
+        with tempfile.TemporaryDirectory() as temporary:
+            game_root = Path(temporary) / "GarrysMod"
+            addons = game_root / "garrysmod" / "addons"
+            maps = game_root / "garrysmod" / "maps"
+            addons.mkdir(parents=True)
+            maps.mkdir(parents=True)
+            (game_root / "gmod.exe").write_bytes(b"test")
+            (maps / "gm_construct.bsp").write_bytes(b"")
+            (maps / "gm_flatgrass.bsp").write_bytes(b"")
+            window.gmod_addons_path = str(addons)
+            window._refresh_gmod_installation()
+            self.assertEqual(
+                window.game_map_completer.model().stringList(),
+                ["gm_construct", "gm_flatgrass"],
+            )
+            self.assertIn("Найдено карт: 2", window.game_map_hint.text())
+        window.close()
+
+    def test_gmod_button_has_distinct_startup_states(self):
+        window = MainWindow()
+        window.gmod_executable = Path("gmod.exe")
+        window._set_gmod_waiting_steam()
+        self.assertEqual(window.game_launch_phase, "waiting_steam")
+        self.assertIn("STEAM", window.game_launch_button.text())
+        self.assertFalse(window.game_launch_button.isEnabled())
+        window._set_gmod_waiting_game()
+        self.assertEqual(window.game_launch_phase, "waiting_game")
+        self.assertIn("GARRY'S MOD", window.game_launch_button.text())
+        window._set_gmod_running()
+        self.assertEqual(window.game_launch_phase, "running")
+        self.assertFalse(window.game_launch_button.isEnabled())
+        self.assertIn("УЖЕ ЗАПУЩЕН", window.game_launch_button.text())
+        window._reset_gmod_launch("closed")
+        self.assertEqual(window.game_launch_phase, "idle")
         window.close()
 
     def test_window_is_fixed_size_without_resize_grip(self):
@@ -296,7 +335,7 @@ class DesktopInterfaceTests(unittest.TestCase):
         window = MainWindow()
         self.assertTrue(window.download_path)
         self.assertTrue(Path(window.download_path).is_dir())
-        self.assertEqual(window.pages.count(), 5)
+        self.assertEqual(window.pages.count(), 4)
         window.close()
 
     def test_out_of_order_repository_tree_responses_are_ignored(self):
