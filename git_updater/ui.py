@@ -7,7 +7,7 @@ import time
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QProcess, QDir, QStandardPaths, QStringListModel
+from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QRectF, QProcess, QDir, QStandardPaths, QStringListModel
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPixmap, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
@@ -734,7 +734,7 @@ class SmoothLoadingBar(QProgressBar):
         height = self.height()
         radius = height / 2
         painter.setBrush(QColor("#0d1117"))
-        painter.drawRoundedRect(0, 0, width, height, radius, radius)
+        painter.drawRoundedRect(QRectF(0, 0, width, height), radius, radius)
         if self._active and width > 0:
             segment_width = min(width, max(58, int(width * 0.24)))
             travel = max(0, width - segment_width)
@@ -745,7 +745,7 @@ class SmoothLoadingBar(QProgressBar):
             gradient.setColorAt(0.5, QColor(63, 185, 80, 245))
             gradient.setColorAt(1, QColor(46, 160, 67, 30))
             painter.setBrush(gradient)
-            painter.drawRoundedRect(x, 0, segment_width, height, radius, radius)
+            painter.drawRoundedRect(QRectF(x, 0, segment_width, height), radius, radius)
         painter.end()
 
 
