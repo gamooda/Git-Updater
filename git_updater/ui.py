@@ -35,7 +35,7 @@ from git_updater.auth import GitHubAuth
 from git_updater.github_api import GitHubAPI
 from git_updater.icons import icon, pixmap
 from git_updater.downloader import build_download_mapping, download_files
-from git_updater.tracking import folder_snapshot, compare_snapshots, tracked_remote_paths
+from git_updater.tracking import folder_snapshot, compare_snapshots, tracked_remote_paths, local_folder_snapshot, compare_local_to_remote
 from git_updater.workers import Worker
 from git_updater.updater import check_latest_release, download_update, launch_update
 from git_updater import APP_NAME, APP_VERSION, REPOSITORY_URL
@@ -2672,7 +2672,7 @@ class MainWindow(QMainWindow):
 
         self._show_modal(
             "Отслеживание папки",
-            f"Git-Updater будет проверять папку {folder} в репозитории {tracker['repository']}.\n\nУкажи локальную папку, в которой уже находится этот аддон. При изменениях приложение сначала запросит подтверждение. Первая версия автоматически не скачивается.",
+            f"Git-Updater будет сверять файлы папки {folder} с репозиторием {tracker['repository']}.\n\nУкажи локальную папку аддона. Приложение проверит фактическое содержимое файлов и предложит скачать отсутствующие или отличающиеся версии после подтверждения.",
             [
                 ("Отмена", self._hide_modal, "flatButton", "close"),
                 ("Отслеживать", self._accept_folder_browser, "primaryButton", "folder-check"),
@@ -2691,17 +2691,29 @@ class MainWindow(QMainWindow):
         repository = tracker["repository"]
         branch = tracker["branch"]
         folder = tracker["folder"]
-        self.main_status.setText(f"Сохраняю контрольную версию {folder}...")
+        self.main_status.setText(f"Проверяю локальные файлы {folder}...")
 
         def task(progress):
             entries = api.repository_tree(repository, branch)
             snapshot = folder_snapshot(entries, folder)
             if not snapshot:
                 raise RuntimeError("В выбранной папке не найдено файлов для отслеживания.")
-            return snapshot
+            local_snapshot = local_folder_snapshot(local_path)
+            return {
+                "snapshot": snapshot,
+                "local_changes": compare_local_to_remote(snapshot, local_snapshot),
+            }
 
-        def success(snapshot):
+        def success(result):
             tracker_id = tracker["id"]
+            snapshot = result["snapshot"]
+            local_changes = result["local_changes"]
+            has_local_changes = bool(local_changes["added"] or local_changes["modified"])
+            pending = {
+                "snapshot": snapshot,
+                "changes": local_changes,
+            } if has_local_changes else None
+            change_count = len(local_changes["added"]) + len(local_changes["modified"])
             existing = next(
                 (entry for entry in self.tracked_addons if entry.get("id") == tracker_id),
                 None,
@@ -2710,9 +2722,9 @@ class MainWindow(QMainWindow):
                 **tracker,
                 "local_path": str(local_path),
                 "snapshot": snapshot,
-                "pending": None,
+                "pending": pending,
                 "prompted": False,
-                "status": "Отслеживается",
+                "status": f"Нужно обновить локально: {change_count} файлов" if has_local_changes else "Актуально",
                 "last_checked": datetime.now().isoformat(timespec="seconds"),
             }
             if existing:
@@ -2722,11 +2734,15 @@ class MainWindow(QMainWindow):
             self._save_tracked_addons()
             self.refresh_tracked_list()
             self.navigate(1)
-            self._show_notice(
-                "Папка отслеживается",
-                f"{folder} закреплена. Контрольная версия сохранена. Локальные файлы не скачивались и не заменялись.",
-            )
-            self.main_status.setText(f"Отслеживание включено: {folder}")
+            if pending:
+                self.main_status.setText(f"Найдены локальные расхождения: {change_count} файлов")
+                QTimer.singleShot(250, lambda value=tracker_id: self._prompt_tracker_update(value))
+            else:
+                self._show_notice(
+                    "Папка отслеживается",
+                    f"{folder} закреплена. Содержимое локальных файлов совпадает с GitHub.",
+                )
+                self.main_status.setText(f"Отслеживание включено: {folder}")
 
         def failure(message):
             self.main_status.setText(message)
@@ -2753,15 +2769,24 @@ class MainWindow(QMainWindow):
 
             def task(progress, repository=repository, branch=branch, trackers=trackers):
                 entries = api.repository_tree(repository, branch)
-                return {
-                    tracker["id"]: folder_snapshot(entries, tracker["folder"])
-                    for tracker in trackers
-                }
+                results = {}
+                for tracker in trackers:
+                    snapshot = folder_snapshot(entries, tracker["folder"])
+                    local_snapshot = local_folder_snapshot(tracker["local_path"])
+                    results[tracker["id"]] = {
+                        "snapshot": snapshot,
+                        "local_changes": compare_local_to_remote(snapshot, local_snapshot),
+                    }
+                return results
 
             def success(results, group_key=group_key):
                 self._watch_checks.discard(group_key)
-                for tracker_id, snapshot in results.items():
-                    self._tracked_snapshot_received(tracker_id, snapshot)
+                for tracker_id, result in results.items():
+                    self._tracked_snapshot_received(
+                        tracker_id,
+                        result["snapshot"],
+                        result["local_changes"],
+                    )
 
             def failure(message, group_key=group_key, trackers=trackers):
                 self._watch_checks.discard(group_key)
@@ -2774,7 +2799,7 @@ class MainWindow(QMainWindow):
 
             self._run_async(task, success, failure)
 
-    def _tracked_snapshot_received(self, tracker_id, snapshot):
+    def _tracked_snapshot_received(self, tracker_id, snapshot, local_changes=None):
         tracker = next(
             (item for item in self.tracked_addons if item.get("id") == tracker_id),
             None,
@@ -2782,7 +2807,13 @@ class MainWindow(QMainWindow):
         if tracker is None:
             return
 
-        changes = compare_snapshots(tracker.get("snapshot", {}), snapshot)
+        remote_changes = compare_snapshots(tracker.get("snapshot", {}), snapshot)
+        local_changes = local_changes or {}
+        changes = {
+            "added": sorted(set(local_changes.get("added", []))),
+            "modified": sorted(set(local_changes.get("modified", []))),
+            "removed": remote_changes["removed"],
+        }
         has_changes = any(changes.values())
         previous_pending = tracker.get("pending") or {}
 
@@ -2790,16 +2821,19 @@ class MainWindow(QMainWindow):
             if previous_pending:
                 tracker["pending"] = None
                 tracker["prompted"] = False
-                tracker["status"] = "Изменения в GitHub отменены"
+                tracker["status"] = "Локальные файлы синхронизированы"
             else:
                 tracker["status"] = "Актуально"
         else:
-            same_pending = previous_pending.get("snapshot") == snapshot
+            same_pending = (
+                previous_pending.get("snapshot") == snapshot
+                and previous_pending.get("changes") == changes
+            )
             if not same_pending:
                 tracker["pending"] = {"snapshot": snapshot, "changes": changes}
                 tracker["prompted"] = False
             counts = len(changes["added"]) + len(changes["modified"])
-            tracker["status"] = f"Есть изменения: {counts} файлов"
+            tracker["status"] = f"Есть расхождения: {counts} файлов"
             if changes["removed"]:
                 tracker["status"] += f", удалено в GitHub: {len(changes['removed'])}"
 
