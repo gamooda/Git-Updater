@@ -2021,6 +2021,7 @@ class MainWindow(QMainWindow):
         )
 
     def _disconnect_github_confirmed(self):
+        self._watch_timer.stop()
         self._tree_request_id += 1
         try:
             self.auth.logout(self.user_info.get("login") if self.user_info else None)
@@ -2504,6 +2505,7 @@ class MainWindow(QMainWindow):
             self.select_all_button.setEnabled(True)
             self.clear_selection_button.setEnabled(True)
             self.install_progress.hide()
+            self.update_selection_count()
 
         def success(result):
             restore_controls()
