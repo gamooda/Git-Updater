@@ -73,6 +73,25 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertEqual(window.selected_file_paths(), ["addons/example/lua/one.lua"])
         window.close()
 
+    def test_partial_folder_event_does_not_select_siblings(self):
+        window = MainWindow()
+        window.tree_loaded([
+            {"path": "addons", "type": "tree"},
+            {"path": "addons/example", "type": "tree"},
+            {"path": "addons/example/one.lua", "type": "blob", "size": 20},
+            {"path": "addons/example/two.lua", "type": "blob", "size": 30}
+        ])
+        root = window.tree.topLevelItem(0)
+        folder = root.child(0)
+        first = folder.child(0)
+        root.setCheckState(0, Qt.CheckState.Checked)
+        first.setCheckState(0, Qt.CheckState.Unchecked)
+        self.assertEqual(folder.checkState(0), Qt.CheckState.PartiallyChecked)
+        window.tree_item_changed(folder, 0)
+        self.assertEqual(window.selected_file_paths(), ["addons/example/two.lua"])
+        self.assertEqual(folder.checkState(0), Qt.CheckState.PartiallyChecked)
+        window.close()
+
     def test_folder_selection_can_exclude_one_file(self):
         window = MainWindow()
         window.tree_loaded([
