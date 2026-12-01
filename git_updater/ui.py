@@ -1709,6 +1709,7 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._sync_overlay_geometry()
         self.title_bar.set_maximized(self.isMaximized())
 
     def toggle_maximize(self):
