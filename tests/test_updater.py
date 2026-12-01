@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from git_updater.updater import check_latest_release, download_update, version_tuple
+from git_updater.updater import build_restart_environment, check_latest_release, download_update, version_tuple
 
 
 class FakeResponse:
@@ -29,6 +29,16 @@ class FakeResponse:
 
 
 class UpdaterTests(unittest.TestCase):
+    def test_restart_environment_resets_pyinstaller_onefile_state(self):
+        environment = build_restart_environment({
+            "PATH": "C:\\Windows\\System32",
+            "_PYI_APPLICATION_HOME_DIR": "C:\\Temp\\_MEI12345",
+            "PYINSTALLER_RESET_ENVIRONMENT": "0",
+        })
+        self.assertEqual(environment["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+        self.assertEqual(environment["PATH"], "C:\\Windows\\System32")
+        self.assertEqual(environment["_PYI_APPLICATION_HOME_DIR"], "C:\\Temp\\_MEI12345")
+
     def test_version_tuple_normalizes_missing_parts(self):
         self.assertEqual(version_tuple("v0.2"), version_tuple("0.2.0"))
         self.assertGreater(version_tuple("0.2.0"), version_tuple("0.1.9"))
