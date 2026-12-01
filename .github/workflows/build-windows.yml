@@ -65,7 +65,7 @@ jobs:
       - name: Generate application icon
         run: python build_icon.py
 
-      - name: Verify source, installer and interface
+      - name: Verify source, downloader, tracking and interface
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
@@ -103,14 +103,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             & $gh release create $tag --repo "gamooda/Git-Updater" --title "Git-Updater $version" --target $env:GITHUB_SHA --notes "## Git-Updater $version
 
-          - Единый интерфейс Qt6 без отдельных окон приложения.
-          - Обновление EXE из GitHub Releases с проверкой SHA-256 и перезапуском.
-          - Выбор отдельных файлов и папок из репозитория.
-          - Выбор вложенных папок без ложного выделения родительских каталогов.
-          - Фиксированный размер окна, отдельное разворачивание и скрыт нижний пустой отступ.
-          - Установка выбранных файлов в Garry's Mod addons.
-          - Исправлен перезапуск onefile-сборки и очистка временной папки PyInstaller.
-          - Обновлённые SVG-иконки и иконка Windows."
+          - Универсальное скачивание файлов и папок из GitHub без привязки к Garry's Mod.
+          - Одиночный файл сохраняется напрямую под своим именем.
+          - Скачивание папки сохраняет её структуру внутри выбранной папки назначения.
+          - Отслеживание выбранных папок репозитория по SHA.
+          - Подтверждение пользователя перед загрузкой изменённых файлов.
+          - Удалённые на GitHub файлы не удаляются с компьютера автоматически.
+          - Обновление EXE с проверкой SHA-256 и перезапуском.
+          - Обновлённый интерфейс Qt6 и SVG-иконки.
             if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release." }
           }
           & $gh release upload $tag "dist/Git-Updater.exe" "Git-Updater-Windows-x64.zip" --repo "gamooda/Git-Updater" --clobber
