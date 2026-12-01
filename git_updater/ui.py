@@ -2,17 +2,18 @@ import json
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QProcess, QDir, QStandardPaths
+from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QProcess, QDir, QStandardPaths, QStringListModel
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
-    QCheckBox,
+    QCompleter,
     QFileDialog,
     QFileSystemModel,
     QFrame,
@@ -575,25 +576,70 @@ QLabel#tutorialDescription {
 QComboBox#gmodCombo {
     color: #e6edf3;
     background: #0d1117;
-    border: 1px solid #30363d;
-    border-radius: 6px;
-    padding: 8px 9px;
-    min-height: 18px;
+    border: 1px solid #3d444d;
+    border-radius: 7px;
+    padding: 6px 32px 6px 10px;
+    min-height: 25px;
 }
-QComboBox#gmodCombo:hover {
-    border-color: #484f58;
+QComboBox#gmodCombo:hover, QComboBox#gmodCombo:focus {
+    border-color: #58a6ff;
 }
 QComboBox#gmodCombo::drop-down {
-    border: 0;
-    width: 24px;
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 29px;
+    border-left: 1px solid #30363d;
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
+    background: #161b22;
 }
 QComboBox#gmodCombo QAbstractItemView {
     color: #e6edf3;
     background: #161b22;
-    border: 1px solid #30363d;
-    selection-background-color: #238636;
+    border: 1px solid #3d444d;
+    selection-background-color: #214d36;
+    selection-color: #ffffff;
     outline: none;
-    padding: 4px;
+    padding: 5px;
+}
+QPushButton#gameLaunchButton {
+    color: #ffffff;
+    background: #238636;
+    border: 1px solid #2ea043;
+    border-radius: 8px;
+    padding: 10px 18px;
+    font-weight: 850;
+    letter-spacing: 0.5px;
+}
+QPushButton#gameLaunchButton:hover:!disabled {
+    background: #2ea043;
+    border-color: #3fb950;
+}
+QPushButton#gameLaunchButton:pressed:!disabled {
+    background: #196c2e;
+}
+QPushButton#gameLaunchButton:disabled {
+    color: #8b949e;
+    background: #21262d;
+    border-color: #30363d;
+}
+QFrame#loadingOverlay {
+    background: rgba(1, 4, 9, 208);
+    border: 0;
+}
+QFrame#loadingCard {
+    background: #161b22;
+    border: 1px solid #238636;
+    border-radius: 12px;
+}
+QLabel#loadingTitle {
+    color: #f0f6fc;
+    font-size: 15px;
+    font-weight: 800;
+}
+QLabel#loadingDetail {
+    color: #8b949e;
+    font-size: 11px;
 }
 """
 
@@ -665,14 +711,6 @@ class TitleBar(QFrame):
         row.setContentsMargins(14, 0, 8, 0)
         row.setSpacing(9)
 
-        self.search = QLineEdit()
-        self.search.setObjectName("titleSearch")
-        self.search.setPlaceholderText("⌕   Поиск репозиториев и файлов...")
-        self.search.setClearButtonEnabled(True)
-        self.search.setMaximumWidth(390)
-        self.search.setMinimumWidth(220)
-        self.search.setFixedHeight(29)
-        row.addWidget(self.search)
         row.addStretch(1)
 
         self.update_button = button("Обновление", "updateButton", "download", "#ffffff", 14)
@@ -756,6 +794,13 @@ class MainWindow(QMainWindow):
         self.gmod_addons_path = str(self.settings.value("gmod_addons_path", "", str) or "")
         self.gmod_executable = None
         self.game_launch_process = None
+        self.game_launch_phase = "idle"
+        self.game_launch_started_at = 0.0
+        self.game_launch_url = ""
+        self.game_process_name = ""
+        self.game_state_timer = QTimer(self)
+        self.game_state_timer.setInterval(1100)
+        self.game_state_timer.timeout.connect(self._poll_gmod_state)
         self.folder_browser_mode = "download"
         self.pending_tracker = None
         self.tracked_addons = []
@@ -813,23 +858,25 @@ class MainWindow(QMainWindow):
         self.pages.setObjectName("pageStack")
         self.repo_page = self._build_repository_page()
         self.tracked_page = self._build_tracked_page()
-        self.history_page = self._build_history_page()
         self.game_page = self._build_game_page()
+        self.repo_page = self._build_repository_page()
+        self.tracked_page = self._build_tracked_page()
         self.settings_page = self._build_settings_page()
+        self.pages.addWidget(self.game_page)
         self.pages.addWidget(self.repo_page)
         self.pages.addWidget(self.tracked_page)
-        self.pages.addWidget(self.history_page)
-        self.pages.addWidget(self.game_page)
         self.pages.addWidget(self.settings_page)
         body.addWidget(self.pages, 1)
         self.navigate(0)
-        self.title_bar.search.textChanged.connect(self._global_search_changed)
 
-        self.welcome_overlay = self._build_welcome_overlay(shell)
+        self.welcome_overlay = self._build_welcome_overlay(self.pages)
         self.welcome_overlay.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.welcome_overlay.setGeometry(shell.rect())
-        self.welcome_overlay.show()
-        self.welcome_overlay.raise_()
+        self.welcome_overlay.setGeometry(self.pages.rect())
+        self.welcome_overlay.hide()
+
+        self.loading_overlay = self._build_loading_overlay(self.pages)
+        self.loading_overlay.setGeometry(self.pages.rect())
+        self.loading_overlay.hide()
 
         self.modal_overlay = self._build_modal_overlay(shell)
         self.modal_overlay.setGeometry(shell.rect())
@@ -863,11 +910,10 @@ class MainWindow(QMainWindow):
 
         self.nav_buttons = []
         nav_items = [
-            ("Скачать из GitHub", "download", 0),
-            ("Отслеживаемые аддоны", "folder-check", 1),
-            ("История загрузок", "history", 2),
-            ("Запустить GMod", "play", 3),
-            ("Настройки", "settings", 4)
+            ("Запустить GMod", "play", 0),
+            ("Скачать из GitHub", "download", 1),
+            ("Отслеживаемые аддоны", "folder-check", 2),
+            ("Настройки", "settings", 3)
         ]
 
         for title, icon_name, index in nav_items:
@@ -1115,34 +1161,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(panel, 1)
         return page
 
-    def _build_history_page(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 17, 20, 17)
-        layout.setSpacing(14)
-        layout.addLayout(self._page_heading("История загрузок", "Последние операции скачивания файлов из GitHub."))
-
-        panel = QFrame()
-        panel.setObjectName("panel")
-        box = QVBoxLayout(panel)
-        box.setContentsMargins(13, 13, 13, 13)
-        box.setSpacing(9)
-
-        row = QHBoxLayout()
-        row.addWidget(label("ПОСЛЕДНИЕ ЗАГРУЗКИ", "sectionTitle"))
-        row.addStretch(1)
-        clear = button("Очистить историю", "flatButton", "trash", "#8b949e", 14)
-        clear.clicked.connect(self.clear_history)
-        row.addWidget(clear)
-        box.addLayout(row)
-
-        self.history_list = QListWidget()
-        self.history_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        box.addWidget(self.history_list, 1)
-        layout.addWidget(panel, 1)
-        self.refresh_history()
-        return page
-
     def _build_game_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -1218,14 +1236,24 @@ class MainWindow(QMainWindow):
         map_box.setSpacing(5)
         map_box.addWidget(label("КАРТА", "tinyMuted"))
         self.game_map_edit = QLineEdit()
-        self.game_map_edit.setPlaceholderText("Например: gm_construct")
+        self.game_map_edit.setObjectName("gmodMapEdit")
+        self.game_map_edit.setPlaceholderText("Начни вводить название карты...")
         self.game_map_edit.setText(str(self.settings.value("gmod_map", "gm_construct", str) or "gm_construct"))
         map_box.addWidget(self.game_map_edit)
+        self.game_map_hint = label("Список .bsp появится после выбора папки addons.", "tinyMuted")
+        map_box.addWidget(self.game_map_hint)
+        self.game_map_completer = QCompleter([], self)
+        self.game_map_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.game_map_completer.setFilterMode(Qt.MatchFlag.MatchStartsWith)
+        self.game_map_completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.game_map_completer.popup().setObjectName("gmodMapSuggestions")
+        self.game_map_completer.popup().setStyleSheet(
+            "QAbstractItemView { color: #e6edf3; background: #161b22; border: 1px solid #3d444d; "
+            "selection-background-color: #214d36; selection-color: #ffffff; padding: 5px; outline: none; }"
+        )
+        self.game_map_edit.setCompleter(self.game_map_completer)
         options_layout.addLayout(map_box)
 
-        self.game_skip_intro = QCheckBox("Пропустить вступительное видео")
-        self.game_skip_intro.setChecked(self.settings.value("gmod_skip_intro", True, bool))
-        options_layout.addWidget(self.game_skip_intro)
         layout.addWidget(options_panel)
 
         steam_note = label(
@@ -1237,9 +1265,9 @@ class MainWindow(QMainWindow):
 
         actions = QHBoxLayout()
         actions.addStretch(1)
-        self.game_launch_button = button("▶  ЗАПУСТИТЬ GARRY'S MOD", "primaryButton")
-        self.game_launch_button.setMinimumWidth(245)
-        self.game_launch_button.setMinimumHeight(42)
+        self.game_launch_button = button("ЗАПУСТИТЬ GARRY'S MOD", "gameLaunchButton")
+        self.game_launch_button.setMinimumWidth(265)
+        self.game_launch_button.setMinimumHeight(44)
         self.game_launch_button.clicked.connect(self._launch_gmod)
         self.game_launch_button.setEnabled(False)
         actions.addWidget(self.game_launch_button)
@@ -1252,7 +1280,6 @@ class MainWindow(QMainWindow):
         self.game_map_edit.textChanged.connect(self._save_gmod_preferences)
         self.game_mode_combo.currentIndexChanged.connect(self._save_gmod_preferences)
         self.game_resolution_combo.currentIndexChanged.connect(self._save_gmod_preferences)
-        self.game_skip_intro.toggled.connect(self._save_gmod_preferences)
         return page
 
     def _build_settings_page(self):
@@ -1487,9 +1514,47 @@ class MainWindow(QMainWindow):
             ],
         )
 
-    def _global_search_changed(self, query):
-        self.filter_repositories(query)
-        self.filter_tree(query)
+    def _build_loading_overlay(self, parent):
+        overlay = QFrame(parent)
+        overlay.setObjectName("loadingOverlay")
+        outer = QVBoxLayout(overlay)
+        outer.setContentsMargins(24, 24, 24, 24)
+        outer.addStretch(1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        card = QFrame()
+        card.setObjectName("loadingCard")
+        card.setFixedWidth(390)
+        box = QVBoxLayout(card)
+        box.setContentsMargins(22, 20, 22, 20)
+        box.setSpacing(12)
+        self.loading_title = label("ПОДКЛЮЧЕНИЕ GITHUB", "loadingTitle")
+        self.loading_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(self.loading_title)
+        self.loading_detail = label("Проверяю сохранённую авторизацию...", "loadingDetail", True)
+        self.loading_detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(self.loading_detail)
+        self.loading_progress = QProgressBar()
+        self.loading_progress.setRange(0, 0)
+        self.loading_progress.setTextVisible(False)
+        self.loading_progress.setFixedHeight(7)
+        box.addWidget(self.loading_progress)
+        row.addWidget(card)
+        row.addStretch(1)
+        outer.addLayout(row)
+        outer.addStretch(1)
+        overlay.setGeometry(parent.rect())
+        return overlay
+
+    def _set_loading(self, visible, detail=""):
+        if not hasattr(self, "loading_overlay"):
+            return
+        if detail:
+            self.loading_detail.setText(detail)
+        self.loading_overlay.setGeometry(self.pages.rect())
+        self.loading_overlay.setVisible(bool(visible))
+        if visible:
+            self.loading_overlay.raise_()
 
     def _build_welcome_overlay(self, parent):
         overlay = QFrame(parent)
@@ -1577,8 +1642,10 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, "welcome_overlay") and self.centralWidget():
-            self.welcome_overlay.setGeometry(self.centralWidget().rect())
+        if hasattr(self, "welcome_overlay") and hasattr(self, "pages"):
+            self.welcome_overlay.setGeometry(self.pages.rect())
+        if hasattr(self, "loading_overlay") and hasattr(self, "pages"):
+            self.loading_overlay.setGeometry(self.pages.rect())
         if hasattr(self, "modal_overlay") and self.centralWidget():
             self.modal_overlay.setGeometry(self.centralWidget().rect())
 
@@ -1603,11 +1670,9 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(index)
         for button_index, item in enumerate(self.nav_buttons):
             item.setChecked(button_index == index)
-        if index == 1:
-            self.refresh_tracked_list()
         if index == 2:
-            self.refresh_history()
-        if index == 4:
+            self.refresh_tracked_list()
+        if index == 3:
             self.settings_path.setText(self.download_path)
             if self.user_info:
                 self.settings_account.setText(f"{self.user_info.get('login', '')} · Подключено")
@@ -1647,21 +1712,122 @@ class MainWindow(QMainWindow):
         self.settings.setValue("gmod_addons_path", self.gmod_addons_path)
         self._refresh_gmod_installation()
 
+    def _refresh_gmod_maps(self):
+        from git_updater.game_launcher import find_gmod_maps
+
+        try:
+            maps = find_gmod_maps(self.gmod_addons_path)
+        except (OSError, ValueError):
+            maps = []
+
+        self.game_map_completer.setModel(QStringListModel(maps, self.game_map_completer))
+        self.game_map_hint.setText(
+            f"Найдено карт: {len(maps)} · вводи название, например gm"
+            if maps else "В garrysmod/maps пока не найдено файлов .bsp."
+        )
+
     def _refresh_gmod_installation(self):
-        from git_updater.game_launcher import find_gmod_installation
+        from git_updater.game_launcher import find_gmod_installation, is_process_running
 
         self.gmod_executable = None
         self.game_addons_path_edit.setText(self.gmod_addons_path)
+        if not self.gmod_addons_path:
+            self.game_install_status.setText("Папка игры не выбрана.")
+            self.game_launch_button.setEnabled(False)
+            self._refresh_gmod_maps()
+            return
+
         try:
             game_root, executable = find_gmod_installation(self.gmod_addons_path)
         except (OSError, ValueError) as error:
             self.game_install_status.setText(str(error))
             self.game_launch_button.setEnabled(False)
+            self._refresh_gmod_maps()
             return
 
         self.gmod_executable = executable
+        self.game_process_name = executable.name
         self.game_install_status.setText(f"Найдена игра: {executable.name} · {game_root}")
-        self.game_launch_button.setEnabled(True)
+        self._refresh_gmod_maps()
+
+        if is_process_running(self.game_process_name):
+            self._set_gmod_running()
+        else:
+            self._set_gmod_idle()
+
+    def _set_gmod_idle(self):
+        self.game_launch_phase = "idle"
+        self.game_launch_button.setText("ЗАПУСТИТЬ GARRY'S MOD")
+        self.game_launch_button.setEnabled(self.gmod_executable is not None)
+        self.game_launch_button.setProperty("gameState", "idle")
+        self.game_launch_button.style().unpolish(self.game_launch_button)
+        self.game_launch_button.style().polish(self.game_launch_button)
+
+    def _set_gmod_waiting_steam(self):
+        self.game_launch_phase = "waiting_steam"
+        self.game_launch_started_at = time.monotonic()
+        self.game_launch_button.setText("ЗАПУСКАЕТСЯ STEAM...")
+        self.game_launch_button.setEnabled(False)
+        self.game_launch_button.setProperty("gameState", "waiting")
+        self.game_launch_button.style().unpolish(self.game_launch_button)
+        self.game_launch_button.style().polish(self.game_launch_button)
+        self.game_status_label.setText("Steam ещё не запущен. Открываю клиент и ожидаю его готовности...")
+        self.game_state_timer.start()
+
+    def _set_gmod_waiting_game(self):
+        self.game_launch_phase = "waiting_game"
+        self.game_launch_started_at = time.monotonic()
+        self.game_launch_button.setText("ЗАПУСКАЕТСЯ GARRY'S MOD...")
+        self.game_launch_button.setEnabled(False)
+        self.game_launch_button.setProperty("gameState", "waiting")
+        self.game_launch_button.style().unpolish(self.game_launch_button)
+        self.game_launch_button.style().polish(self.game_launch_button)
+        self.game_status_label.setText("Steam запущен. Передаю команду запуска Garry's Mod...")
+        self.game_state_timer.start()
+
+    def _set_gmod_running(self):
+        self.game_launch_phase = "running"
+        self.game_launch_button.setText("GARRY'S MOD УЖЕ ЗАПУЩЕН")
+        self.game_launch_button.setEnabled(False)
+        self.game_launch_button.setProperty("gameState", "running")
+        self.game_launch_button.style().unpolish(self.game_launch_button)
+        self.game_launch_button.style().polish(self.game_launch_button)
+        self.game_status_label.setText("Игра уже запущена. Повторный запуск заблокирован.")
+        self.game_state_timer.start()
+
+    def _reset_gmod_launch(self, message):
+        self.game_state_timer.stop()
+        self.game_launch_url = ""
+        self.game_launch_process = None
+        self._set_gmod_idle()
+        self.game_status_label.setText(message)
+
+    def _start_gmod_from_steam(self):
+        if not QDesktopServices.openUrl(QUrl(self.game_launch_url)):
+            self._reset_gmod_launch("Не удалось передать команду Steam. Проверь установку клиента.")
+            return
+        self._set_gmod_waiting_game()
+
+    def _poll_gmod_state(self):
+        from git_updater.game_launcher import is_process_running
+
+        if self.game_launch_phase == "waiting_steam":
+            if is_process_running("steam.exe"):
+                self._start_gmod_from_steam()
+            elif time.monotonic() - self.game_launch_started_at > 75:
+                self._reset_gmod_launch("Steam не запустился. Проверь его установку и повтори попытку.")
+            return
+
+        if self.game_launch_phase == "waiting_game":
+            if self.game_process_name and is_process_running(self.game_process_name):
+                self._set_gmod_running()
+            elif time.monotonic() - self.game_launch_started_at > 180:
+                self._reset_gmod_launch("Steam получил команду, но процесс игры не найден. Проверь запуск в Steam.")
+            return
+
+        if self.game_launch_phase == "running":
+            if not self.game_process_name or not is_process_running(self.game_process_name):
+                self._reset_gmod_launch("Garry's Mod закрыт. Теперь игру можно запустить снова.")
 
     def _save_gmod_preferences(self, *args):
         if not hasattr(self, "game_map_edit"):
@@ -1669,10 +1835,16 @@ class MainWindow(QMainWindow):
         self.settings.setValue("gmod_map", self.game_map_edit.text().strip())
         self.settings.setValue("gmod_display_mode", self.game_mode_combo.currentData())
         self.settings.setValue("gmod_resolution", self.game_resolution_combo.currentData() or "")
-        self.settings.setValue("gmod_skip_intro", self.game_skip_intro.isChecked())
 
     def _launch_gmod(self):
-        from git_updater.game_launcher import launch_gmod
+        from git_updater.game_launcher import is_process_running, launch_gmod
+
+        if self.game_launch_phase != "idle":
+            return
+
+        if self.gmod_executable and is_process_running(self.gmod_executable.name):
+            self._set_gmod_running()
+            return
 
         self._save_gmod_preferences()
         try:
@@ -1681,21 +1853,22 @@ class MainWindow(QMainWindow):
                 map_name=self.game_map_edit.text().strip(),
                 display_mode=self.game_mode_combo.currentData(),
                 resolution=self.game_resolution_combo.currentData() or "",
-                skip_intro=self.game_skip_intro.isChecked(),
             )
         except (OSError, ValueError, RuntimeError) as error:
-            self.game_status_label.setText(f"Не удалось запустить игру: {error}")
+            self.game_status_label.setText(f"Не удалось подготовить запуск: {error}")
             return
 
-        if not QDesktopServices.openUrl(QUrl(launch_url)):
-            self.game_status_label.setText("Не удалось открыть Steam-ссылку. Проверь установку Steam.")
-            return
+        self.game_executable_root = game_root
+        self.gmod_executable = executable
+        self.game_process_name = executable.name
+        self.game_launch_url = launch_url
 
-        self.game_launch_process = None
-        map_name = self.game_map_edit.text().strip()
-        target = f" · карта {map_name}" if map_name else ""
-        self.game_status_label.setText(f"Команда отправлена Steam: {executable.name}{target}")
-        self.game_install_status.setText(f"Путь подтверждён: {game_root}")
+        if is_process_running("steam.exe"):
+            self._start_gmod_from_steam()
+        else:
+            self._set_gmod_waiting_steam()
+            if not QDesktopServices.openUrl(QUrl("steam://open/main")):
+                self._reset_gmod_launch("Не удалось открыть Steam. Проверь установку клиента.")
 
     def choose_download_folder(self):
         self.folder_browser_mode = "download"
@@ -1811,7 +1984,9 @@ class MainWindow(QMainWindow):
         self.main_status.setText(f"Папка загрузок: {self.download_path}")
 
     def initialize_auth(self):
+        self._set_loading(True, "Проверяю сохранённую авторизацию...")
         if not self.auth.available():
+            self._set_loading(False)
             self.set_status(False, "GITHUB CLI НЕ НАЙДЕН")
             self.welcome_account_label.setText("В сборке отсутствует GitHub CLI.")
             self.welcome_login_button.setEnabled(False)
@@ -1821,8 +1996,10 @@ class MainWindow(QMainWindow):
 
         if self.auth.is_authenticated():
             self.set_status(True, "ПРОВЕРКА АККАУНТА")
+            self._set_loading(True, "Авторизация найдена. Загружаю профиль и репозитории...")
             self.load_profile()
         else:
+            self._set_loading(False)
             self.set_status(False)
             self.welcome_overlay.show()
             if self.download_path:
@@ -2112,9 +2289,11 @@ class MainWindow(QMainWindow):
         try:
             token = self.auth.token()
         except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+            self._set_loading(False)
             self.welcome_status.setText(str(error))
             self.welcome_login_button.setEnabled(True)
             self.welcome_login_button.setText("Повторить подключение")
+            self.welcome_overlay.show()
             return
 
         api = GitHubAPI(token)
@@ -2125,7 +2304,7 @@ class MainWindow(QMainWindow):
             avatar = api.avatar(user.get("avatar_url", "")) if user.get("avatar_url") else b""
             return {"api": api, "user": user, "repositories": repositories, "avatar": avatar}
 
-        self.welcome_status.setText("Загружаю профиль и репозитории...")
+        self._set_loading(True, "Загружаю аккаунт, список репозиториев и профиль...")
         self._run_async(task, self.profile_loaded, self.profile_failed)
 
     def profile_loaded(self, result):
@@ -2152,12 +2331,16 @@ class MainWindow(QMainWindow):
         self.main_status.setText(f"GitHub: {username} · Репозиториев: {len(self.repositories)}")
         self._update_onboarding_state()
 
+        self._set_loading(False)
         if self.download_path:
             self.welcome_overlay.hide()
             if not self.settings.value("tutorial_seen", False, bool):
                 QTimer.singleShot(300, self.show_tutorial)
+        else:
+            self.welcome_overlay.show()
 
     def profile_failed(self, message):
+        self._set_loading(False)
         self.set_status(False)
         self.welcome_status.setText(message)
         self.welcome_account_label.setText("Не удалось получить профиль")
@@ -2282,15 +2465,6 @@ class MainWindow(QMainWindow):
 
         self.repo_list.blockSignals(False)
         self.repo_count.setText(str(len(self.repositories)))
-        self.filter_repositories(self.title_bar.search.text())
-
-    def filter_repositories(self, query):
-        needle = query.strip().lower()
-        for index in range(self.repo_list.count()):
-            item = self.repo_list.item(index)
-            repository = item.data(Qt.ItemDataRole.UserRole) or {}
-            haystack = " ".join(str(repository.get(key) or "") for key in ("name", "full_name", "description", "language")).lower()
-            item.setHidden(needle not in haystack)
 
     def refresh_repositories(self):
         if not self.github:
@@ -2729,16 +2903,6 @@ class MainWindow(QMainWindow):
 
         def success(result):
             restore_controls()
-            record = {
-                "repository": repository.get("full_name", ""),
-                "branch": branch,
-                "completed": result["completed"],
-                "total": result["total"],
-                "date": datetime.now().strftime("%d.%m.%Y %H:%M"),
-            }
-            self.add_history_record(record)
-            self.refresh_history()
-
             message = f"Скачано: {result['completed']} из {result['total']} файлов."
             if result["failures"]:
                 details = "\n".join(result["failures"][:10])
@@ -3217,53 +3381,9 @@ class MainWindow(QMainWindow):
         self.refresh_tracked_list()
         self._hide_modal()
 
-    def add_history_record(self, record):
-        try:
-            records = json.loads(self.settings.value("download_history", "[]"))
-            if not isinstance(records, list):
-                records = []
-        except (TypeError, ValueError):
-            records = []
-        records.insert(0, record)
-        self.settings.setValue("download_history", json.dumps(records[:50], ensure_ascii=False))
-
-    def refresh_history(self):
-        if not hasattr(self, "history_list"):
-            return
-        self.history_list.clear()
-        try:
-            records = json.loads(self.settings.value("download_history", "[]"))
-            if not isinstance(records, list):
-                records = []
-        except (TypeError, ValueError):
-            records = []
-
-        if not records:
-            self.history_list.addItem("История загрузок пока пуста.")
-            return
-
-        for record in records:
-            status = f"{record.get('completed', 0)}/{record.get('total', 0)} файлов"
-            text = f"{record.get('repository', 'Репозиторий')}\n{record.get('date', '')}  ·  {status}  ·  {record.get('branch', 'main')}"
-            item = QListWidgetItem(text)
-            item.setIcon(icon("history", "#3fb950", 16))
-            item.setSizeHint(QSize(500, 57))
-            self.history_list.addItem(item)
-
-    def clear_history(self):
-        self._show_confirm(
-            "Очистить историю",
-            "Удалить историю загрузок на этом компьютере?",
-            self._clear_history_confirmed,
-            "Очистить",
-        )
-
-    def _clear_history_confirmed(self):
-        self.settings.setValue("download_history", "[]")
-        self.refresh_history()
-
     def closeEvent(self, event):
         self.login_timer.stop()
+        self.game_state_timer.stop()
         process = self.login_process
         self.login_process = None
         if process is not None and process.state() == QProcess.ProcessState.Running:
