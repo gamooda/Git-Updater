@@ -1,7 +1,6 @@
 import re
-import subprocess
-import sys
 from pathlib import Path
+from urllib.parse import quote
 
 
 MAP_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")
@@ -70,7 +69,7 @@ def build_gmod_arguments(executable, map_name="", display_mode="fullscreen", res
     return arguments
 
 
-def launch_gmod(addons_folder, map_name="", display_mode="fullscreen", resolution="", skip_intro=True, popen=None):
+def launch_gmod(addons_folder, map_name="", display_mode="fullscreen", resolution="", skip_intro=True):
     game_root, executable = find_gmod_installation(addons_folder)
     arguments = build_gmod_arguments(
         executable,
@@ -79,19 +78,6 @@ def launch_gmod(addons_folder, map_name="", display_mode="fullscreen", resolutio
         resolution=resolution,
         skip_intro=skip_intro,
     )
-
-    process_flags = 0
-    if sys.platform == "win32":
-        process_flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-
-    process_factory = popen or subprocess.Popen
-    process = process_factory(
-        [str(executable), *arguments],
-        cwd=str(game_root),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        close_fds=True,
-        creationflags=process_flags,
-    )
-    return process, game_root, executable, arguments
+    launch_parameters = quote(" ".join(arguments), safe="+-._/")
+    launch_url = f"steam://run/4000//{launch_parameters}"
+    return game_root, executable, arguments, launch_url
