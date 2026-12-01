@@ -1676,7 +1676,7 @@ class MainWindow(QMainWindow):
 
         self._save_gmod_preferences()
         try:
-            process, game_root, executable, arguments = launch_gmod(
+            game_root, executable, arguments, launch_url = launch_gmod(
                 self.gmod_addons_path,
                 map_name=self.game_map_edit.text().strip(),
                 display_mode=self.game_mode_combo.currentData(),
@@ -1687,10 +1687,14 @@ class MainWindow(QMainWindow):
             self.game_status_label.setText(f"Не удалось запустить игру: {error}")
             return
 
-        self.game_launch_process = process
+        if not QDesktopServices.openUrl(QUrl(launch_url)):
+            self.game_status_label.setText("Не удалось открыть Steam-ссылку. Проверь установку Steam.")
+            return
+
+        self.game_launch_process = None
         map_name = self.game_map_edit.text().strip()
         target = f" · карта {map_name}" if map_name else ""
-        self.game_status_label.setText(f"Команда запуска передана: {executable.name}{target}")
+        self.game_status_label.setText(f"Команда отправлена Steam: {executable.name}{target}")
         self.game_install_status.setText(f"Путь подтверждён: {game_root}")
 
     def choose_download_folder(self):
