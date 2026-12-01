@@ -19,8 +19,8 @@ class GameLauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             game_root, addons, executable = self.make_install(temporary)
             found_root, found_executable = find_gmod_installation(addons)
-            self.assertEqual(found_root, game_root)
-            self.assertEqual(found_executable, executable)
+            self.assertEqual(found_root, game_root.resolve())
+            self.assertEqual(found_executable, executable.resolve())
 
     def test_rejects_non_addons_folder(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -78,8 +78,8 @@ class GameLauncherTests(unittest.TestCase):
                 map_name="gm_construct",
                 resolution="1280x720",
             )
-            self.assertEqual(returned_root, game_root)
-            self.assertEqual(returned_executable, executable)
+            self.assertEqual(returned_root, game_root.resolve())
+            self.assertEqual(returned_executable, executable.resolve())
             self.assertEqual(arguments[arguments.index("+map") + 1], "gm_construct")
             self.assertTrue(launch_url.startswith("steam://run/4000//"))
             self.assertIn("%20+map%20gm_construct", launch_url)
