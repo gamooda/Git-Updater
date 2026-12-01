@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QProgressBar,
     QScrollArea,
-    QSizeGrip,
     QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
@@ -548,8 +547,8 @@ QTreeWidget::indicator:checked {
     border-color: #3fb950;
 }
 QTreeWidget::indicator:indeterminate {
-    background: #1f6feb;
-    border-color: #58a6ff;
+    background: #2b2111;
+    border-color: #d29922;
 }
 QFrame#tutorialCard {
     background: #161b22;
@@ -703,8 +702,9 @@ class MainWindow(QMainWindow):
         self.setObjectName("mainWindow")
         self.setWindowTitle(APP_NAME)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
-        self.setMinimumSize(1040, 680)
-        self.resize(1240, 790)
+        self.normal_window_size = QSize(1140, 760)
+        self._normal_geometry = None
+        self.setFixedSize(self.normal_window_size)
         self.setStyleSheet(STYLE)
 
         app = QApplication.instance()
@@ -727,6 +727,7 @@ class MainWindow(QMainWindow):
         self._tutorial_pending = False
         self.addons_path = ""
         self.selected_files = set()
+        self.selected_folders = set()
         self.login_process = None
         self.login_output = ""
         self.login_code = ""
@@ -788,13 +789,6 @@ class MainWindow(QMainWindow):
         self.modal_overlay.setGeometry(shell.rect())
         self.modal_overlay.hide()
 
-        grip_row = QHBoxLayout()
-        grip_row.setContentsMargins(0, 0, 2, 1)
-        grip_row.addStretch(1)
-        grip = QSizeGrip(shell)
-        grip.setFixedSize(14, 14)
-        grip_row.addWidget(grip)
-        outer.addLayout(grip_row)
 
     def _build_sidebar(self):
         sidebar = QFrame()
@@ -1379,7 +1373,13 @@ class MainWindow(QMainWindow):
     def toggle_maximize(self):
         if self.isMaximized():
             self.showNormal()
+            self.setFixedSize(self.normal_window_size)
+            if self._normal_geometry is not None and self._normal_geometry.isValid():
+                self.setGeometry(self._normal_geometry)
         else:
+            self._normal_geometry = self.geometry()
+            self.setMinimumSize(980, 660)
+            self.setMaximumSize(16777215, 16777215)
             self.showMaximized()
         self.title_bar.set_maximized(self.isMaximized())
 
@@ -1948,6 +1948,7 @@ class MainWindow(QMainWindow):
         self.repositories = []
         self.selected_repository = None
         self.selected_files.clear()
+        self.selected_folders.clear()
         self.repo_list.clear()
         self.tree.clear()
         self.sidebar_avatar.setPixmap(avatar_pixmap(b"", 34))
@@ -2026,6 +2027,7 @@ class MainWindow(QMainWindow):
     def select_repository(self, repository):
         self.selected_repository = repository
         self.selected_files.clear()
+        self.selected_folders.clear()
         self.repo_title.setText(repository.get("full_name", "Репозиторий"))
         self.repo_description.setText(repository.get("description") or "Нет описания")
         self.branch_badge.setText(f"BRANCH · {repository.get('default_branch') or 'main'}")
@@ -2073,6 +2075,7 @@ class MainWindow(QMainWindow):
     def _populate_tree(self):
         self._tree_update = True
         self.selected_files.clear()
+        self.selected_folders.clear()
         self.tree.clear()
         nodes = {}
 
@@ -2139,13 +2142,28 @@ class MainWindow(QMainWindow):
             descendants = self._descendant_file_paths(item)
             if checked:
                 self.selected_files.update(descendants)
+                self.selected_folders = {
+                    folder for folder in self.selected_folders
+                    if not folder.startswith(path + "/")
+                }
+                self.selected_folders.add(path)
             else:
                 self.selected_files.difference_update(descendants)
+                self.selected_folders = {
+                    folder for folder in self.selected_folders
+                    if folder != path
+                    and not folder.startswith(path + "/")
+                    and not path.startswith(folder + "/")
+                }
         elif path in self.tree_entry_map:
             if checked:
                 self.selected_files.add(path)
             else:
                 self.selected_files.discard(path)
+            self.selected_folders = {
+                folder for folder in self.selected_folders
+                if not path.startswith(folder + "/")
+            }
 
         self._sync_tree_check_states()
         self.update_selection_count()
@@ -2165,27 +2183,29 @@ class MainWindow(QMainWindow):
     def _sync_tree_check_states(self):
         self._tree_update = True
 
-        def sync(item):
+        def sync(item, inherited_selection=False):
             path = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
             is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
             if not is_folder:
+                selected = path in self.selected_files
                 item.setCheckState(
                     0,
-                    Qt.CheckState.Checked if path in self.selected_files else Qt.CheckState.Unchecked,
+                    Qt.CheckState.Checked if selected else Qt.CheckState.Unchecked,
                 )
-                return (1, 1 if path in self.selected_files else 0)
+                return (1, 1 if selected else 0)
 
+            covered = inherited_selection or path in self.selected_folders
             total = 0
             selected = 0
             for index in range(item.childCount()):
-                child_total, child_selected = sync(item.child(index))
+                child_total, child_selected = sync(item.child(index), covered)
                 total += child_total
                 selected += child_selected
 
-            if not total or selected == 0:
-                state = Qt.CheckState.Unchecked
-            elif selected == total:
+            if covered:
                 state = Qt.CheckState.Checked
+            elif selected == 0:
+                state = Qt.CheckState.Unchecked
             else:
                 state = Qt.CheckState.PartiallyChecked
             item.setCheckState(0, state)
@@ -2201,19 +2221,34 @@ class MainWindow(QMainWindow):
     def update_selection_count(self):
         files = self.selected_file_paths()
         self.selection_count.setText(f"Выбрано файлов: {len(files)}")
-        if files:
-            self.selection_detail.setText(f"Назначение: {self.addons_path or 'папка не выбрана'}")
+        if files and len(self.selected_folders) == 1:
+            folder = next(iter(self.selected_folders))
+            self.selection_detail.setText(f"Выбрана папка: {folder} · файлов: {len(files)}")
+        elif files and self.selected_folders:
+            self.selection_detail.setText(
+                f"Выбрано папок: {len(self.selected_folders)} · файлов: {len(files)}"
+            )
+        elif files:
+            self.selection_detail.setText(f"Выбранные файлы: {len(files)}")
         elif self.tree_entry_map:
-            self.selection_detail.setText("Папка выбирает всё содержимое; отдельные файлы выбираются своей галочкой")
+            self.selection_detail.setText(
+                "Отметь папку для выбора её содержимого или отдельный файл"
+            )
         self.install_button.setEnabled(bool(files) and bool(self.addons_path) and bool(self.github))
 
     def select_all_files(self):
         self.selected_files = set(self.tree_entry_map)
+        self.selected_folders = {
+            str(self.tree.topLevelItem(index).data(0, Qt.ItemDataRole.UserRole))
+            for index in range(self.tree.topLevelItemCount())
+            if bool(self.tree.topLevelItem(index).data(0, Qt.ItemDataRole.UserRole + 1))
+        }
         self._sync_tree_check_states()
         self.update_selection_count()
 
     def clear_selection(self):
         self.selected_files.clear()
+        self.selected_folders.clear()
         self._sync_tree_check_states()
         self.update_selection_count()
 
