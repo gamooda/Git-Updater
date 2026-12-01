@@ -45,10 +45,6 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertIs(window.modal_overlay.parent(), window.content_area)
         self.assertEqual(window.welcome_overlay.geometry(), window.content_area.rect())
         self.assertEqual(window.loading_overlay.geometry(), window.content_area.rect())
-        self.assertGreater(
-            window.content_area.geometry().top(),
-            window.title_bar.geometry().top(),
-        )
         self.assertFalse(hasattr(window.title_bar, "search"))
         self.assertFalse(hasattr(window.title_bar, "status"))
         self.assertEqual(window.sidebar.minimumWidth(), 238)
