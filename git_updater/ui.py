@@ -1029,6 +1029,57 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.main_status)
         return page
 
+    def _build_tracked_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 17, 20, 17)
+        layout.setSpacing(13)
+        layout.addLayout(self._page_heading(
+            "Отслеживаемые аддоны",
+            "Закрепи папку из репозитория. Git-Updater будет проверять её изменения и спрашивать разрешение перед обновлением.",
+        ))
+
+        panel = QFrame()
+        panel.setObjectName("panel")
+        box = QVBoxLayout(panel)
+        box.setContentsMargins(13, 13, 13, 13)
+        box.setSpacing(10)
+
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(label("ЗАКРЕПЛЁННЫЕ ПАПКИ", "sectionTitle"))
+        toolbar.addStretch(1)
+        self.tracked_check_button = button("Проверить сейчас", "softButton", "refresh", "#c9d1d9", 14)
+        self.tracked_check_button.clicked.connect(self.check_tracked_updates)
+        toolbar.addWidget(self.tracked_check_button)
+        self.tracked_update_button = button("Подтвердить обновление", "primaryButton", "download", "#ffffff", 14)
+        self.tracked_update_button.setEnabled(False)
+        self.tracked_update_button.clicked.connect(self.update_selected_tracker)
+        toolbar.addWidget(self.tracked_update_button)
+        self.tracked_remove_button = button("Открепить", "flatButton", "close", "#8b949e", 14)
+        self.tracked_remove_button.setEnabled(False)
+        self.tracked_remove_button.clicked.connect(self.remove_selected_tracker)
+        toolbar.addWidget(self.tracked_remove_button)
+        box.addLayout(toolbar)
+
+        self.tracked_list = QListWidget()
+        self.tracked_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tracked_list.currentRowChanged.connect(self._update_tracked_actions)
+        box.addWidget(self.tracked_list, 1)
+
+        self.tracked_status = label(
+            "Пока нет отслеживаемых папок. Выбери папку в режиме скачивания и нажми «Отслеживать папку».",
+            "tinyMuted",
+            True,
+        )
+        box.addWidget(self.tracked_status)
+        box.addWidget(label(
+            "Проверка выполняется раз в 5 минут. Новые и изменённые файлы загружаются только после подтверждения. Удалённые в GitHub файлы автоматически не удаляются с компьютера.",
+            "pageSubtitle",
+            True,
+        ))
+        layout.addWidget(panel, 1)
+        return page
+
     def _build_history_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -1200,7 +1251,7 @@ class MainWindow(QMainWindow):
         folder_layout.addLayout(drive_row)
 
         self.folder_path_edit = QLineEdit()
-        self.folder_path_edit.setPlaceholderText("Путь к папке addons")
+        self.folder_path_edit.setPlaceholderText("Путь к папке")
         folder_layout.addWidget(self.folder_path_edit)
 
         self.folder_model = QFileSystemModel(self)
@@ -1226,7 +1277,7 @@ class MainWindow(QMainWindow):
         self.folder_tree.doubleClicked.connect(self._folder_tree_double_clicked)
         folder_layout.addWidget(self.folder_tree)
 
-        self.folder_browser_status = label("Выбери папку addons.", "tinyMuted", True)
+        self.folder_browser_status = label("Выбери папку.", "tinyMuted", True)
         folder_layout.addWidget(self.folder_browser_status)
         self.folder_browser_panel.hide()
         box.addWidget(self.folder_browser_panel)
@@ -1331,8 +1382,8 @@ class MainWindow(QMainWindow):
         path_title_row.addWidget(label("ПАПКА GARry's MOD".upper(), "setupTitle"))
         path_title_row.addStretch(1)
         path_box.addLayout(path_title_row)
-        path_box.addWidget(label("Укажи папку addons. Приложение запомнит её.", "setupDetail", True))
-        self.welcome_path_label = label("Папка не выбрана", "tinyMuted", True)
+        path_box.addWidget(label("Укажи папку, куда сохранять файлы. Приложение запомнит её.", "setupDetail", True))
+        self.welcome_path_label = label("Папка загрузок не выбрана", "tinyMuted", True)
         self.welcome_path_label.setMinimumHeight(30)
         path_box.addWidget(self.welcome_path_label)
         self.welcome_path_button = button("Выбрать папку", "softButton", "folder", "#c9d1d9", 14)
@@ -1427,7 +1478,7 @@ class MainWindow(QMainWindow):
         self._update_path_labels()
 
     def _update_path_labels(self):
-        display = self.download_path or "Папка не выбрана"
+        display = self.download_path or "Папка загрузок не выбрана"
         self.sidebar_path.setText(display)
         self.welcome_path_label.setText(display)
         self.settings_path.setText(self.download_path)
@@ -1562,8 +1613,8 @@ class MainWindow(QMainWindow):
         else:
             self.set_status(False)
             self.welcome_overlay.show()
-            if self.addons_path:
-                self.main_status.setText("Папка установки сохранена. Подключи GitHub.")
+            if self.download_path:
+                self.main_status.setText("Папка загрузок сохранена. Подключи GitHub.")
 
     def set_status(self, connected, text=None):
         self.sidebar_account_detail.setText(text or ("Подключён" if connected else "Не подключён"))
@@ -1887,7 +1938,7 @@ class MainWindow(QMainWindow):
         self.main_status.setText(f"GitHub: {username} · Репозиториев: {len(self.repositories)}")
         self._update_onboarding_state()
 
-        if self.addons_path:
+        if self.download_path:
             self.welcome_overlay.hide()
             if not self.settings.value("tutorial_seen", False, bool):
                 QTimer.singleShot(300, self.show_tutorial)
@@ -1902,7 +1953,7 @@ class MainWindow(QMainWindow):
         self.welcome_overlay.show()
 
     def _update_onboarding_state(self):
-        path_ready = bool(self.addons_path and Path(self.addons_path).is_dir())
+        path_ready = bool(self.download_path and Path(self.download_path).is_dir())
         account_ready = self.user_info is not None
         self.welcome_continue.setEnabled(path_ready and account_ready)
 
@@ -1911,12 +1962,12 @@ class MainWindow(QMainWindow):
         elif path_ready:
             self.welcome_status.setText("Папка выбрана. Осталось подключить GitHub.")
         elif account_ready:
-            self.welcome_status.setText("GitHub подключён. Укажи папку addons.")
+            self.welcome_status.setText("GitHub подключён. Можно скачивать файлы.")
         else:
             self.welcome_status.setText("Выбери папку установки и подключи GitHub.")
 
     def finish_setup(self):
-        if not self.addons_path or not self.user_info:
+        if not self.download_path or not self.user_info:
             return
         self.welcome_overlay.hide()
         if not self.settings.value("tutorial_seen", False, bool):
@@ -1930,7 +1981,7 @@ class MainWindow(QMainWindow):
         steps = (
             ("01 / 03", "Подключи GitHub", "Войди через официальный браузерный сценарий. Список доступных репозиториев появится автоматически."),
             ("02 / 03", "Выбери репозиторий", "Открой нужный проект, раскрой папки и отмечай только те файлы, которые требуется установить."),
-            ("03 / 03", "Установи файлы", "Git-Updater загрузит только отмеченные файлы в папку addons. Существующие файлы будут заменены."),
+            ("03 / 03", "Скачай файлы", "Git-Updater скачает только отмеченные файлы в выбранную папку. Существующие файлы будут заменены."),
         )
         marker, title, description = steps[self.tutorial_index]
         actions = []
@@ -2312,7 +2363,11 @@ class MainWindow(QMainWindow):
             self.selection_detail.setText(
                 "Отметь папку для выбора её содержимого или отдельный файл"
             )
-        self.install_button.setEnabled(bool(files) and bool(self.addons_path) and bool(self.github))
+        self.install_button.setEnabled(bool(files) and bool(self.download_path) and bool(self.github))
+        trackable = len(self.selected_folders) == 1 and bool(files) and all(
+            path.startswith(next(iter(self.selected_folders)) + "/") for path in files
+        )
+        self.track_folder_button.setEnabled(trackable and bool(self.github))
 
     def select_all_files(self):
         self.selected_files = set(self.tree_entry_map)
@@ -2348,100 +2403,97 @@ class MainWindow(QMainWindow):
         for index in range(self.tree.topLevelItemCount()):
             apply(self.tree.topLevelItem(index))
 
-    def _existing_target_count(self, files):
-        root = Path(self.addons_path)
-        count = 0
-        for file_path in files:
-            parts = Path(file_path).parts
-            if parts and parts[0].lower() == "addons":
-                parts = parts[1:]
-            if parts and root.joinpath(*parts).exists():
-                count += 1
-        return count
-
-    def install_selected(self):
-        if not self.github or not self.selected_repository or not self.addons_path:
+    def download_selected(self):
+        if not self.github or not self.selected_repository or not self.download_path:
             return
 
         files = tuple(self.selected_file_paths())
         if not files:
-            self._show_notice("Ничего не выбрано", "Отметь галочкой один файл или папку, которую нужно установить.")
+            self._show_notice("Ничего не выбрано", "Отметь один файл или папку, которую нужно скачать.")
             return
 
         allowed_file_paths = tuple(sorted(self.tree_entry_map))
-        unexpected = sorted(set(files) - set(allowed_file_paths))
-        if unexpected:
+        if not set(files).issubset(set(allowed_file_paths)):
             self._show_notice(
                 "Выбор изменился",
-                "Список отмеченных файлов не совпадает с деревом репозитория. Обнови дерево и выбери файлы заново.",
+                "Список файлов не совпадает с текущим деревом репозитория. Обнови дерево и выбери файлы заново.",
             )
             return
 
-        existing = self._existing_target_count(files)
+        file_map = build_download_mapping(files, self.selected_folders)
+        destination = self.download_path
+        existing = sum(
+            (Path(destination) / Path(*PurePosixPath(target).parts)).exists()
+            for target in file_map.values()
+        )
         repository = dict(self.selected_repository)
         branch = repository.get("default_branch") or "main"
-        destination = self.addons_path
         preview_limit = 12
-        preview = "\n".join(files[:preview_limit])
-        if len(files) > preview_limit:
-            preview += f"\n… и ещё {len(files) - preview_limit} файлов"
+        preview_items = [
+            f"{source}  →  {Path(destination) / Path(*PurePosixPath(target).parts)}"
+            for source, target in list(file_map.items())[:preview_limit]
+        ]
+        preview = "\n".join(preview_items)
+        if len(file_map) > preview_limit:
+            preview += f"\n… и ещё {len(file_map) - preview_limit} файлов"
 
         message = (
             f"Репозиторий: {repository.get('full_name', '')}\n"
             f"Ветка: {branch}\n"
-            f"Будут установлены только эти файлы ({len(files)}):\n\n"
+            f"Будут скачаны только эти файлы ({len(file_map)}):\n\n"
             f"{preview}\n\n"
             f"Существующих файлов для замены: {existing}\n\n"
-            f"Папка назначения:\n{destination}\n\n"
+            f"Папка сохранения:\n{destination}\n\n"
             "Продолжить?"
         )
         self._show_confirm(
-            "Подтверждение установки",
+            "Подтверждение загрузки",
             message,
-            lambda: self._start_install(
-                files,
+            lambda: self._start_download(
+                file_map,
                 repository,
                 branch,
                 destination,
                 allowed_file_paths,
             ),
-            "Установить",
+            "Скачать",
         )
 
-    def _start_install(self, files, repository, branch, destination, allowed_file_paths):
-        files = tuple(files)
+    def _start_download(self, file_map, repository, branch, destination, allowed_file_paths):
+        file_map = dict(file_map)
         allowed_file_paths = frozenset(allowed_file_paths)
         api = self.github
 
-        if not api or not files:
+        if not api or not file_map:
             return
 
         self.install_button.setEnabled(False)
+        self.track_folder_button.setEnabled(False)
         self.repo_refresh.setEnabled(False)
         self.repo_list.setEnabled(False)
         self.tree.setEnabled(False)
         self.select_all_button.setEnabled(False)
         self.clear_selection_button.setEnabled(False)
-        self.install_progress.setRange(0, len(files))
+        self.install_progress.setRange(0, len(file_map))
         self.install_progress.setValue(0)
         self.install_progress.show()
-        self.main_status.setText("Подготавливаю установку...")
+        self.main_status.setText("Подготавливаю загрузку...")
 
         def task(progress):
-            return install_files(
+            return download_files(
                 api,
                 repository,
                 branch,
-                files,
+                file_map,
                 destination,
                 progress,
                 allowed_file_paths=allowed_file_paths,
             )
 
-        def progress(current, total, path):
+        def progress(current, total, repository_path):
             self.install_progress.setRange(0, max(1, total))
             self.install_progress.setValue(current)
-            self.main_status.setText(f"Установка {current}/{total} · {path}")
+            self.main_status.setText(f"Загрузка {current}/{total} · {repository_path}")
 
         def restore_controls():
             self.repo_refresh.setEnabled(True)
@@ -2463,50 +2515,50 @@ class MainWindow(QMainWindow):
             self.add_history_record(record)
             self.refresh_history()
 
-            message = f"Установлено: {result['completed']} из {result['total']} файлов."
+            message = f"Скачано: {result['completed']} из {result['total']} файлов."
             if result["failures"]:
                 details = "\n".join(result["failures"][:10])
-                self._show_notice("Установка завершена с ошибками", message + "\n\n" + details)
+                self._show_notice("Загрузка завершена с ошибками", message + "\n\n" + details)
                 self.main_status.setText(f"{message} Ошибок: {len(result['failures'])}")
             else:
                 self.selected_files.clear()
                 self.selected_folders.clear()
                 self._sync_tree_check_states()
                 self.update_selection_count()
-                self._show_notice("Готово", message)
+                self._show_notice("Загрузка завершена", message)
                 self.main_status.setText(message)
 
         def failure(message):
             restore_controls()
             self.update_selection_count()
             self.main_status.setText(message)
-            self._show_notice("Ошибка установки", message)
+            self._show_notice("Ошибка загрузки", message)
 
         self._run_async(task, success, failure, progress)
 
     def add_history_record(self, record):
         try:
-            records = json.loads(self.settings.value("install_history", "[]"))
+            records = json.loads(self.settings.value("download_history", "[]"))
             if not isinstance(records, list):
                 records = []
         except (TypeError, ValueError):
             records = []
         records.insert(0, record)
-        self.settings.setValue("install_history", json.dumps(records[:50], ensure_ascii=False))
+        self.settings.setValue("download_history", json.dumps(records[:50], ensure_ascii=False))
 
     def refresh_history(self):
         if not hasattr(self, "history_list"):
             return
         self.history_list.clear()
         try:
-            records = json.loads(self.settings.value("install_history", "[]"))
+            records = json.loads(self.settings.value("download_history", "[]"))
             if not isinstance(records, list):
                 records = []
         except (TypeError, ValueError):
             records = []
 
         if not records:
-            self.history_list.addItem("История установок пока пуста.")
+            self.history_list.addItem("История загрузок пока пуста.")
             return
 
         for record in records:
@@ -2526,7 +2578,7 @@ class MainWindow(QMainWindow):
         )
 
     def _clear_history_confirmed(self):
-        self.settings.setValue("install_history", "[]")
+        self.settings.setValue("download_history", "[]")
         self.refresh_history()
 
     def closeEvent(self, event):
