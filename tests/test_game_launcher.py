@@ -1,7 +1,6 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
 
 from git_updater.game_launcher import build_gmod_arguments, find_gmod_installation, launch_gmod
 
@@ -71,22 +70,17 @@ class GameLauncherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_gmod_arguments(Path("gmod.exe"), resolution="99999x1")
 
-    def test_launch_uses_argument_array_and_game_root(self):
+    def test_launch_builds_steam_url_with_selected_map_and_video_options(self):
         with tempfile.TemporaryDirectory() as temporary:
             game_root, addons, executable = self.make_install(temporary)
-            fake_process = object()
-            popen = Mock(return_value=fake_process)
-            process, returned_root, returned_executable, arguments = launch_gmod(
+            returned_root, returned_executable, arguments, launch_url = launch_gmod(
                 addons,
                 map_name="gm_construct",
                 resolution="1280x720",
-                popen=popen,
             )
-            self.assertIs(process, fake_process)
             self.assertEqual(returned_root, game_root)
             self.assertEqual(returned_executable, executable)
-            call = popen.call_args
-            self.assertEqual(call.args[0][0], str(executable))
-            self.assertEqual(call.kwargs["cwd"], str(game_root))
-            self.assertIn("+map", call.args[0])
-            self.assertNotIn("shell", call.kwargs)
+            self.assertEqual(arguments[arguments.index("+map") + 1], "gm_construct")
+            self.assertTrue(launch_url.startswith("steam://run/4000//"))
+            self.assertIn("%20+map%20gm_construct", launch_url)
+            self.assertIn("-w%201280%20-h%20720", launch_url)
