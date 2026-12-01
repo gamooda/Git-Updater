@@ -2208,7 +2208,7 @@ class MainWindow(QMainWindow):
     def _sync_tree_check_states(self):
         self._tree_update = True
 
-        def sync(item):
+        def sync(item, inherited_selection=False):
             path = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
             is_folder = bool(item.data(0, Qt.ItemDataRole.UserRole + 1))
 
@@ -2220,17 +2220,18 @@ class MainWindow(QMainWindow):
                 )
                 return (1, 1 if selected else 0)
 
+            covered = inherited_selection or path in self.selected_folders
             total = 0
             selected = 0
             for index in range(item.childCount()):
-                child_total, child_selected = sync(item.child(index))
+                child_total, child_selected = sync(item.child(index), covered)
                 total += child_total
                 selected += child_selected
 
-            if total == 0 or selected == 0:
-                state = Qt.CheckState.Unchecked
-            elif selected == total:
+            if covered:
                 state = Qt.CheckState.Checked
+            elif selected == 0:
+                state = Qt.CheckState.Unchecked
             else:
                 state = Qt.CheckState.PartiallyChecked
 
