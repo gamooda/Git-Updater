@@ -856,8 +856,6 @@ class MainWindow(QMainWindow):
 
         self.pages = QStackedWidget()
         self.pages.setObjectName("pageStack")
-        self.repo_page = self._build_repository_page()
-        self.tracked_page = self._build_tracked_page()
         self.game_page = self._build_game_page()
         self.repo_page = self._build_repository_page()
         self.tracked_page = self._build_tracked_page()
@@ -1257,7 +1255,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(options_panel)
 
         steam_note = label(
-            "Важно: Garry's Mod использует Steamworks. Прямой запуск EXE не отключает проверку лицензии — установленный Steam-клиент и владение игрой всё равно нужны. Git-Updater не обходит DRM.",
+            "Если Steam закрыт, сначала откроется клиент, затем запустится Garry's Mod. Во время запуска кнопка блокируется; при обнаружении уже работающей игры повторный запуск запрещён.",
             "pageSubtitle",
             True,
         )
@@ -1762,6 +1760,8 @@ class MainWindow(QMainWindow):
         self.game_launch_button.setProperty("gameState", "idle")
         self.game_launch_button.style().unpolish(self.game_launch_button)
         self.game_launch_button.style().polish(self.game_launch_button)
+        if self.gmod_executable:
+            self.game_state_timer.start()
 
     def _set_gmod_waiting_steam(self):
         self.game_launch_phase = "waiting_steam"
@@ -1828,6 +1828,11 @@ class MainWindow(QMainWindow):
         if self.game_launch_phase == "running":
             if not self.game_process_name or not is_process_running(self.game_process_name):
                 self._reset_gmod_launch("Garry's Mod закрыт. Теперь игру можно запустить снова.")
+            return
+
+        if self.game_launch_phase == "idle" and self.gmod_executable:
+            if is_process_running(self.gmod_executable.name):
+                self._set_gmod_running()
 
     def _save_gmod_preferences(self, *args):
         if not hasattr(self, "game_map_edit"):
@@ -2187,7 +2192,7 @@ class MainWindow(QMainWindow):
         self.title_bar.set_update_available(False)
 
     def open_update_panel(self):
-        self.navigate(2)
+        self.navigate(3)
         if self.update_phase == "idle":
             self.check_for_updates()
 
