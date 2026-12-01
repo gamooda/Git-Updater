@@ -58,11 +58,11 @@ class GitHubAuth:
 
         return result.stdout.strip()
 
-    def is_authenticated(self):
+    def is_authenticated(self, timeout=4):
         if not self.available():
             return False
         try:
-            self._run(["auth", "status", "--hostname", "github.com"])
+            self._run(["auth", "status", "--hostname", "github.com"], timeout=timeout)
             return True
         except (RuntimeError, subprocess.SubprocessError, OSError):
             return False
