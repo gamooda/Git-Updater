@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import subprocess
 import sys
@@ -7,7 +8,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from PySide6.QtCore import Qt, QSettings, QTimer, QSize, QThreadPool, QPoint, QProcess, QDir, QStandardPaths, QStringListModel
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap, QDesktopServices
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPixmap, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -699,6 +700,55 @@ def human_size(value):
     return "—"
 
 
+class SmoothLoadingBar(QProgressBar):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._phase = 0.0
+        self._active = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+        self.setRange(0, 100)
+        self.setValue(0)
+        self.setTextVisible(False)
+        self.setFixedHeight(7)
+
+    def set_active(self, active):
+        self._active = bool(active)
+        if self._active:
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+        self.update()
+
+    def _tick(self):
+        self._phase = (self._phase + 0.035) % (math.pi * 2)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        width = self.width()
+        height = self.height()
+        radius = height / 2
+        painter.setBrush(QColor("#0d1117"))
+        painter.drawRoundedRect(0, 0, width, height, radius, radius)
+        if self._active and width > 0:
+            segment_width = min(width, max(58, int(width * 0.24)))
+            travel = max(0, width - segment_width)
+            position = (1 - math.cos(self._phase)) / 2
+            x = travel * position
+            gradient = QLinearGradient(x, 0, x + segment_width, 0)
+            gradient.setColorAt(0, QColor(46, 160, 67, 30))
+            gradient.setColorAt(0.5, QColor(63, 185, 80, 245))
+            gradient.setColorAt(1, QColor(46, 160, 67, 30))
+            painter.setBrush(gradient)
+            painter.drawRoundedRect(x, 0, segment_width, height, radius, radius)
+        painter.end()
+
+
 class TitleBar(QFrame):
     def __init__(self, window):
         super().__init__(window)
@@ -798,8 +848,10 @@ class MainWindow(QMainWindow):
         self.game_launch_started_at = 0.0
         self.game_launch_url = ""
         self.game_process_name = ""
+        self._gmod_poll_in_progress = False
+        self._gmod_installation_request_id = 0
         self.game_state_timer = QTimer(self)
-        self.game_state_timer.setInterval(1100)
+        self.game_state_timer.setInterval(2200)
         self.game_state_timer.timeout.connect(self._poll_gmod_state)
         self.folder_browser_mode = "download"
         self.pending_tracker = None
@@ -811,6 +863,8 @@ class MainWindow(QMainWindow):
         self.selected_files = set()
         self.selected_folders = set()
         self.login_process = None
+        self.login_check_in_progress = False
+        self.login_attempt_id = 0
         self.login_output = ""
         self.login_code = ""
         self.login_browser_opened = False
@@ -1532,10 +1586,7 @@ class MainWindow(QMainWindow):
         self.loading_detail = label("Проверяю сохранённую авторизацию...", "loadingDetail", True)
         self.loading_detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
         box.addWidget(self.loading_detail)
-        self.loading_progress = QProgressBar()
-        self.loading_progress.setRange(0, 0)
-        self.loading_progress.setTextVisible(False)
-        self.loading_progress.setFixedHeight(7)
+        self.loading_progress = SmoothLoadingBar()
         box.addWidget(self.loading_progress)
         row.addWidget(card)
         row.addStretch(1)
@@ -1551,6 +1602,7 @@ class MainWindow(QMainWindow):
             self.loading_detail.setText(detail)
         self.loading_overlay.setGeometry(self.pages.rect())
         self.loading_overlay.setVisible(bool(visible))
+        self.loading_progress.set_active(bool(visible))
         if visible:
             self.loading_overlay.raise_()
 
@@ -1710,14 +1762,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("gmod_addons_path", self.gmod_addons_path)
         self._refresh_gmod_installation()
 
-    def _refresh_gmod_maps(self):
-        from git_updater.game_launcher import find_gmod_maps
-
-        try:
-            maps = find_gmod_maps(self.gmod_addons_path)
-        except (OSError, ValueError):
-            maps = []
-
+    def _apply_gmod_maps(self, maps):
         self.game_map_completer.setModel(QStringListModel(maps, self.game_map_completer))
         self.game_map_hint.setText(
             f"Найдено карт: {len(maps)} · вводи название, например gm"
@@ -1725,33 +1770,78 @@ class MainWindow(QMainWindow):
         )
 
     def _refresh_gmod_installation(self):
-        from git_updater.game_launcher import find_gmod_installation, is_process_running
-
+        self._gmod_installation_request_id += 1
+        request_id = self._gmod_installation_request_id
+        self.game_state_timer.stop()
         self.gmod_executable = None
+        self.game_process_name = ""
+        self._set_gmod_idle()
         self.game_addons_path_edit.setText(self.gmod_addons_path)
         if not self.gmod_addons_path:
             self.game_install_status.setText("Папка игры не выбрана.")
-            self.game_launch_button.setEnabled(False)
-            self._refresh_gmod_maps()
+            self._apply_gmod_maps([])
             return
 
-        try:
-            game_root, executable = find_gmod_installation(self.gmod_addons_path)
-        except (OSError, ValueError) as error:
-            self.game_install_status.setText(str(error))
-            self.game_launch_button.setEnabled(False)
-            self._refresh_gmod_maps()
+        addons_path = self.gmod_addons_path
+        self.game_install_status.setText("Проверяю установку и ищу карты...")
+        self.game_launch_button.setEnabled(False)
+
+        def task(progress):
+            from git_updater.game_launcher import find_gmod_installation, find_gmod_maps, is_process_running
+
+            try:
+                game_root, executable = find_gmod_installation(addons_path)
+            except (OSError, ValueError) as error:
+                return {"error": str(error), "maps": []}
+
+            try:
+                maps = find_gmod_maps(addons_path)
+            except (OSError, ValueError):
+                maps = []
+
+            running = is_process_running(executable.name)
+            return {
+                "game_root": str(game_root),
+                "executable": str(executable),
+                "maps": maps,
+                "running": running,
+            }
+
+        self._run_async(
+            task,
+            lambda result: self._gmod_installation_loaded(request_id, result),
+            lambda message: self._gmod_installation_failed(request_id, message),
+        )
+
+    def _gmod_installation_loaded(self, request_id, result):
+        if request_id != self._gmod_installation_request_id:
             return
 
-        self.gmod_executable = executable
-        self.game_process_name = executable.name
-        self.game_install_status.setText(f"Найдена игра: {executable.name} · {game_root}")
-        self._refresh_gmod_maps()
+        self._apply_gmod_maps(result.get("maps", []))
+        if result.get("error"):
+            self.game_install_status.setText(result["error"])
+            self._set_gmod_idle()
+            return
 
-        if is_process_running(self.game_process_name):
+        self.game_executable_root = Path(result["game_root"])
+        self.gmod_executable = Path(result["executable"])
+        self.game_process_name = self.gmod_executable.name
+        self.game_install_status.setText(
+            f"Найдена игра: {self.gmod_executable.name} · {self.game_executable_root}"
+        )
+        if result.get("running"):
             self._set_gmod_running()
         else:
             self._set_gmod_idle()
+
+    def _gmod_installation_failed(self, request_id, message):
+        if request_id != self._gmod_installation_request_id:
+            return
+        self.gmod_executable = None
+        self.game_process_name = ""
+        self._apply_gmod_maps([])
+        self.game_install_status.setText(f"Ошибка проверки установки: {message}")
+        self._set_gmod_idle()
 
     def _set_gmod_idle(self):
         self.game_launch_phase = "idle"
@@ -1762,6 +1852,18 @@ class MainWindow(QMainWindow):
         self.game_launch_button.style().polish(self.game_launch_button)
         if self.gmod_executable:
             self.game_state_timer.start()
+        else:
+            self.game_state_timer.stop()
+
+    def _set_gmod_checking(self):
+        self.game_launch_phase = "checking"
+        self.game_state_timer.stop()
+        self.game_launch_button.setText("ПОДГОТОВКА ЗАПУСКА...")
+        self.game_launch_button.setEnabled(False)
+        self.game_launch_button.setProperty("gameState", "waiting")
+        self.game_launch_button.style().unpolish(self.game_launch_button)
+        self.game_launch_button.style().polish(self.game_launch_button)
+        self.game_status_label.setText("Проверяю состояние игры и подготавливаю запуск...")
 
     def _set_gmod_waiting_steam(self):
         self.game_launch_phase = "waiting_steam"
@@ -1811,28 +1913,54 @@ class MainWindow(QMainWindow):
     def _poll_gmod_state(self):
         from git_updater.game_launcher import is_process_running
 
-        if self.game_launch_phase == "waiting_steam":
-            if is_process_running("steam.exe"):
-                self._start_gmod_from_steam()
-            elif time.monotonic() - self.game_launch_started_at > 75:
-                self._reset_gmod_launch("Steam не запустился. Проверь его установку и повтори попытку.")
+        phase = self.game_launch_phase
+        if phase == "waiting_steam":
+            process_name = "steam.exe"
+        elif phase in ("waiting_game", "running"):
+            process_name = self.game_process_name
+        elif phase == "idle" and self.gmod_executable:
+            process_name = self.gmod_executable.name
+        else:
             return
 
-        if self.game_launch_phase == "waiting_game":
-            if self.game_process_name and is_process_running(self.game_process_name):
+        if not process_name or self._gmod_poll_in_progress:
+            return
+
+        self._gmod_poll_in_progress = True
+
+        def task(progress):
+            return is_process_running(process_name)
+
+        def success(running):
+            self._gmod_poll_in_progress = False
+            if self.game_launch_phase != phase:
+                return
+            if phase == "waiting_steam":
+                if running:
+                    self._start_gmod_from_steam()
+                elif time.monotonic() - self.game_launch_started_at > 75:
+                    self._reset_gmod_launch("Steam не запустился. Проверь его установку и повтори попытку.")
+                return
+
+            if phase == "waiting_game":
+                if running:
+                    self._set_gmod_running()
+                elif time.monotonic() - self.game_launch_started_at > 180:
+                    self._reset_gmod_launch("Steam получил команду, но процесс игры не найден. Проверь запуск в Steam.")
+                return
+
+            if phase == "running":
+                if not running:
+                    self._reset_gmod_launch("Garry's Mod закрыт. Теперь игру можно запустить снова.")
+                return
+
+            if phase == "idle" and running and self.game_process_name.casefold() == process_name.casefold():
                 self._set_gmod_running()
-            elif time.monotonic() - self.game_launch_started_at > 180:
-                self._reset_gmod_launch("Steam получил команду, но процесс игры не найден. Проверь запуск в Steam.")
-            return
 
-        if self.game_launch_phase == "running":
-            if not self.game_process_name or not is_process_running(self.game_process_name):
-                self._reset_gmod_launch("Garry's Mod закрыт. Теперь игру можно запустить снова.")
-            return
+        def failure(message):
+            self._gmod_poll_in_progress = False
 
-        if self.game_launch_phase == "idle" and self.gmod_executable:
-            if is_process_running(self.gmod_executable.name):
-                self._set_gmod_running()
+        self._run_async(task, success, failure)
 
     def _save_gmod_preferences(self, *args):
         if not hasattr(self, "game_map_edit"):
@@ -1842,38 +1970,59 @@ class MainWindow(QMainWindow):
         self.settings.setValue("gmod_resolution", self.game_resolution_combo.currentData() or "")
 
     def _launch_gmod(self):
-        from git_updater.game_launcher import is_process_running, launch_gmod
-
         if self.game_launch_phase != "idle":
             return
 
-        if self.gmod_executable and is_process_running(self.gmod_executable.name):
-            self._set_gmod_running()
-            return
-
         self._save_gmod_preferences()
-        try:
+        addons_path = self.gmod_addons_path
+        map_name = self.game_map_edit.text().strip()
+        display_mode = self.game_mode_combo.currentData()
+        resolution = self.game_resolution_combo.currentData() or ""
+        self._set_gmod_checking()
+
+        def task(progress):
+            from git_updater.game_launcher import is_process_running, launch_gmod
+
             game_root, executable, arguments, launch_url = launch_gmod(
-                self.gmod_addons_path,
-                map_name=self.game_map_edit.text().strip(),
-                display_mode=self.game_mode_combo.currentData(),
-                resolution=self.game_resolution_combo.currentData() or "",
+                addons_path,
+                map_name=map_name,
+                display_mode=display_mode,
+                resolution=resolution,
             )
-        except (OSError, ValueError, RuntimeError) as error:
-            self.game_status_label.setText(f"Не удалось подготовить запуск: {error}")
-            return
+            game_running = is_process_running(executable.name)
+            steam_running = False if game_running else is_process_running("steam.exe")
+            return {
+                "game_root": str(game_root),
+                "executable": str(executable),
+                "launch_url": launch_url,
+                "game_running": game_running,
+                "steam_running": steam_running,
+            }
 
-        self.game_executable_root = game_root
-        self.gmod_executable = executable
-        self.game_process_name = executable.name
-        self.game_launch_url = launch_url
+        def success(result):
+            if self.game_launch_phase != "checking":
+                return
+            self.game_executable_root = Path(result["game_root"])
+            self.gmod_executable = Path(result["executable"])
+            self.game_process_name = self.gmod_executable.name
+            self.game_launch_url = result["launch_url"]
 
-        if is_process_running("steam.exe"):
-            self._start_gmod_from_steam()
-        else:
-            self._set_gmod_waiting_steam()
-            if not QDesktopServices.openUrl(QUrl("steam://open/main")):
-                self._reset_gmod_launch("Не удалось открыть Steam. Проверь установку клиента.")
+            if result["game_running"]:
+                self._set_gmod_running()
+            elif result["steam_running"]:
+                self._start_gmod_from_steam()
+            else:
+                self._set_gmod_waiting_steam()
+                if not QDesktopServices.openUrl(QUrl("steam://open/main")):
+                    self._reset_gmod_launch("Не удалось открыть Steam. Проверь установку клиента.")
+
+        def failure(message):
+            if self.game_launch_phase != "checking":
+                return
+            self._set_gmod_idle()
+            self.game_status_label.setText(f"Не удалось подготовить запуск: {message}")
+
+        self._run_async(task, success, failure)
 
     def choose_download_folder(self):
         self.folder_browser_mode = "download"
@@ -2042,6 +2191,8 @@ class MainWindow(QMainWindow):
             self._show_notice("Ошибка авторизации", str(error))
             return
 
+        self.login_attempt_id += 1
+        self.login_check_in_progress = False
         self.login_output = ""
         self.login_code = ""
         self.login_browser_opened = False
@@ -2121,6 +2272,8 @@ class MainWindow(QMainWindow):
 
     def cancel_login(self):
         self.login_timer.stop()
+        self.login_attempt_id += 1
+        self.login_check_in_progress = False
         process = self.login_process
         self.login_process = None
         if process is not None and process.state() == QProcess.ProcessState.Running:
@@ -2134,8 +2287,25 @@ class MainWindow(QMainWindow):
         self.welcome_status.setText("Подключение отменено.")
 
     def check_login_status(self):
-        if self.auth.is_authenticated():
+        if self.login_check_in_progress:
+            return
+
+        self.login_check_in_progress = True
+        attempt_id = self.login_attempt_id
+        self._run_async(
+            lambda progress: self.auth.is_authenticated(),
+            lambda authenticated: self._login_status_checked(attempt_id, authenticated),
+            lambda message: self._login_status_failed(attempt_id, message),
+        )
+
+    def _login_status_checked(self, attempt_id, authenticated):
+        if attempt_id != self.login_attempt_id:
+            return
+        self.login_check_in_progress = False
+
+        if authenticated:
             self.login_timer.stop()
+            self.login_attempt_id += 1
             self._hide_modal()
             process = self.login_process
             self.login_process = None
@@ -2159,6 +2329,13 @@ class MainWindow(QMainWindow):
                 output[-420:] if output else "GitHub CLI завершил вход без подтверждения. Попробуй ещё раз."
             )
             self.modal_status_label.show()
+
+    def _login_status_failed(self, attempt_id, message):
+        if attempt_id != self.login_attempt_id:
+            return
+        self.login_check_in_progress = False
+        self.modal_status_label.setText(str(message))
+        self.modal_status_label.show()
 
     def check_for_updates(self):
         if self.update_phase in ("checking", "downloading"):
