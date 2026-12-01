@@ -2431,6 +2431,20 @@ class MainWindow(QMainWindow):
         )
         repository = dict(self.selected_repository)
         branch = repository.get("default_branch") or "main"
+
+        def start_download():
+            self._start_download(
+                file_map,
+                repository,
+                branch,
+                destination,
+                allowed_file_paths,
+            )
+
+        if existing == 0:
+            start_download()
+            return
+
         preview_limit = 12
         preview_items = [
             f"{source}  →  {Path(destination) / Path(*PurePosixPath(target).parts)}"
@@ -2445,21 +2459,15 @@ class MainWindow(QMainWindow):
             f"Ветка: {branch}\n"
             f"Будут скачаны только эти файлы ({len(file_map)}):\n\n"
             f"{preview}\n\n"
-            f"Существующих файлов для замены: {existing}\n\n"
+            f"Файлов для замены: {existing}\n\n"
             f"Папка сохранения:\n{destination}\n\n"
             "Продолжить?"
         )
         self._show_confirm(
-            "Подтверждение загрузки",
+            "Подтверждение замены файлов",
             message,
-            lambda: self._start_download(
-                file_map,
-                repository,
-                branch,
-                destination,
-                allowed_file_paths,
-            ),
-            "Скачать",
+            start_download,
+            "Заменить",
         )
 
     def _start_download(self, file_map, repository, branch, destination, allowed_file_paths):
