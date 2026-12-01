@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -16,6 +17,16 @@ class DesktopInterfaceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def wait_for(self, condition, timeout=5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.app.processEvents()
+            if condition():
+                return True
+            time.sleep(0.01)
+        self.app.processEvents()
+        return condition()
 
     def test_application_svg_icons_render(self):
         for name in ("branch", "repo", "folder", "file", "download", "history", "settings", "github", "channels", "followers", "events", "copy"):
@@ -49,11 +60,36 @@ class DesktopInterfaceTests(unittest.TestCase):
             (maps / "gm_flatgrass.bsp").write_bytes(b"")
             window.gmod_addons_path = str(addons)
             window._refresh_gmod_installation()
+            self.assertTrue(
+                self.wait_for(lambda: "Найдено карт: 2" in window.game_map_hint.text())
+            )
             self.assertEqual(
                 window.game_map_completer.model().stringList(),
                 ["gm_construct", "gm_flatgrass"],
             )
-            self.assertIn("Найдено карт: 2", window.game_map_hint.text())
+        window.close()
+
+    def test_loading_indicator_runs_only_while_loading(self):
+        window = MainWindow()
+        window._set_loading(True, "Загружаю...")
+        self.assertTrue(window.loading_progress._timer.isActive())
+        window._set_loading(False)
+        self.assertFalse(window.loading_progress._timer.isActive())
+        window.close()
+
+    def test_gmod_process_poll_runs_in_background(self):
+        from unittest.mock import patch
+
+        window = MainWindow()
+        window.gmod_executable = Path("gmod.exe")
+        window.game_process_name = "gmod.exe"
+        window.game_launch_phase = "idle"
+        started = time.monotonic()
+        with patch("git_updater.game_launcher.is_process_running", return_value=False) as check:
+            window._poll_gmod_state()
+            self.assertLess(time.monotonic() - started, 0.1)
+            self.assertTrue(self.wait_for(lambda: not window._gmod_poll_in_progress))
+            check.assert_called_once_with("gmod.exe")
         window.close()
 
     def test_gmod_button_has_distinct_startup_states(self):
