@@ -274,6 +274,7 @@ class DesktopInterfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             window.download_path = directory
+            Path(directory, "one.lua").write_text("old", encoding="utf-8")
             window._show_confirm = fake_confirm
             window._start_download = fake_start
             window.download_selected()
