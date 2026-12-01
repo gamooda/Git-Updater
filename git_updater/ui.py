@@ -2171,7 +2171,7 @@ class MainWindow(QMainWindow):
             if entry.get("type") == "blob"
         }
         self._populate_tree()
-        self.install_button.setEnabled(bool(self.tree_entry_map))
+        self.update_selection_count()
         self.selection_count.setText(f"Файлов в репозитории: {len(self.tree_entry_map)}")
         self.selection_detail.setText("Выбери папку целиком или отдельные файлы")
         self.main_status.setText("Дерево репозитория загружено.")
