@@ -19,6 +19,12 @@ def version_tuple(value):
     return tuple((numbers + [0, 0, 0, 0])[:4])
 
 
+def build_restart_environment(environment=None):
+    result = dict(os.environ if environment is None else environment)
+    result["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return result
+
+
 def check_latest_release(current_version, opener=None):
     request = urllib.request.Request(
         RELEASE_API,
@@ -199,6 +205,7 @@ def launch_update(downloaded_file, executable_path=None, process_id=None):
             startupinfo=startupinfo,
             creationflags=flags,
             close_fds=True,
+            env=build_restart_environment(),
         )
         try:
             source.unlink(missing_ok=True)
