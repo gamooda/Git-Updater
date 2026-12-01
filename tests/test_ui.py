@@ -229,5 +229,63 @@ class DesktopInterfaceTests(unittest.TestCase):
         window.close()
 
 
+    def test_selection_manifest_uses_tree_checkbox_state_not_cached_set(self):
+        window = MainWindow()
+        window.tree_loaded([
+            {"path": "addons", "type": "tree"},
+            {"path": "addons/example", "type": "tree"},
+            {"path": "addons/example/one.lua", "type": "blob", "size": 20},
+            {"path": "addons/example/two.lua", "type": "blob", "size": 30}
+        ])
+
+        first = window.tree.topLevelItem(0).child(0).child(0)
+        first.setCheckState(0, Qt.CheckState.Checked)
+        window.selected_files = {"addons/example/two.lua"}
+
+        self.assertEqual(window.selected_file_paths(), ["addons/example/one.lua"])
+        self.assertEqual(window.selected_files, {"addons/example/one.lua"})
+        window.close()
+
+    def test_install_confirmation_uses_exact_checked_file_snapshot(self):
+        window = MainWindow()
+        window.tree_loaded([
+            {"path": "addons", "type": "tree"},
+            {"path": "addons/example", "type": "tree"},
+            {"path": "addons/example/one.lua", "type": "blob", "size": 20},
+            {"path": "addons/example/two.lua", "type": "blob", "size": 30}
+        ])
+
+        first = window.tree.topLevelItem(0).child(0).child(0)
+        first.setCheckState(0, Qt.CheckState.Checked)
+        window.github = object()
+        window.selected_repository = {"full_name": "gamooda/test", "default_branch": "main"}
+
+        captured = {}
+
+        def fake_confirm(title, message, callback, confirm_text):
+            captured["title"] = title
+            captured["message"] = message
+            captured["callback"] = callback
+
+        def fake_start(files, repository, branch, destination, allowed_file_paths):
+            captured["files"] = files
+            captured["allowed_file_paths"] = allowed_file_paths
+
+        with tempfile.TemporaryDirectory() as directory:
+            window.addons_path = directory
+            window._show_confirm = fake_confirm
+            window._start_install = fake_start
+            window.install_selected()
+            captured["callback"]()
+
+        self.assertEqual(captured["files"], ("addons/example/one.lua",))
+        self.assertIn("addons/example/one.lua", captured["message"])
+        self.assertNotIn("addons/example/two.lua", captured["message"])
+        self.assertEqual(
+            set(captured["allowed_file_paths"]),
+            {"addons/example/one.lua", "addons/example/two.lua"}
+        )
+        window.close()
+
 if __name__ == "__main__":
     unittest.main()
