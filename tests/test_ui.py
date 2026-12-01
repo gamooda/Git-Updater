@@ -5,8 +5,8 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt, QSize
+from PySide6.QtWidgets import QApplication, QSizeGrip
 
 from git_updater.icons import icon
 from git_updater.ui import MainWindow
@@ -31,6 +31,15 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertFalse(hasattr(window.title_bar, "status"))
         self.assertEqual(window.sidebar.minimumWidth(), 238)
         self.assertEqual(window.sidebar.maximumWidth(), 238)
+        window.close()
+
+    def test_window_is_fixed_size_without_resize_grip(self):
+        window = MainWindow()
+        self.assertEqual(window.minimumSize(), QSize(1140, 760))
+        self.assertEqual(window.maximumSize(), QSize(1140, 760))
+        self.assertEqual(window.findChildren(QSizeGrip), [])
+        self.assertIsNotNone(window.title_bar.minimize_button)
+        self.assertIsNotNone(window.title_bar.maximize_button)
         window.close()
 
     def test_repository_tree_folder_selection(self):
@@ -71,6 +80,66 @@ class DesktopInterfaceTests(unittest.TestCase):
         file_item = find(window.tree.invisibleRootItem(), "addons/example/lua/one.lua")
         file_item.setCheckState(0, Qt.CheckState.Checked)
         self.assertEqual(window.selected_file_paths(), ["addons/example/lua/one.lua"])
+        window.close()
+
+    def test_nested_folder_selection_keeps_ancestors_partial(self):
+        window = MainWindow()
+        window.tree_loaded([
+            {"path": "addons", "type": "tree"},
+            {"path": "addons/ash_pistol", "type": "tree"},
+            {"path": "addons/ash_pistol/lua", "type": "tree"},
+            {"path": "addons/ash_pistol/lua/weapons", "type": "tree"},
+            {"path": "addons/ash_pistol/lua/weapons/weapon_ash_pistol.lua", "type": "blob", "size": 38450}
+        ])
+
+        root = window.tree.topLevelItem(0)
+        addon = root.child(0)
+        lua = addon.child(0)
+        weapons = lua.child(0)
+        weapon = weapons.child(0)
+
+        lua.setCheckState(0, Qt.CheckState.Checked)
+
+        self.assertEqual(
+            window.selected_file_paths(),
+            ["addons/ash_pistol/lua/weapons/weapon_ash_pistol.lua"]
+        )
+        self.assertEqual(window.selected_folders, {"addons/ash_pistol/lua"})
+        self.assertEqual(root.checkState(0), Qt.CheckState.PartiallyChecked)
+        self.assertEqual(addon.checkState(0), Qt.CheckState.PartiallyChecked)
+        self.assertEqual(lua.checkState(0), Qt.CheckState.Checked)
+        self.assertEqual(weapons.checkState(0), Qt.CheckState.Checked)
+        self.assertEqual(weapon.checkState(0), Qt.CheckState.Checked)
+        self.assertIn("Выбрана папка: addons/ash_pistol/lua", window.selection_detail.text())
+        window.close()
+
+    def test_selecting_single_file_does_not_mark_parent_folders_as_selected(self):
+        window = MainWindow()
+        window.tree_loaded([
+            {"path": "addons", "type": "tree"},
+            {"path": "addons/ash_pistol", "type": "tree"},
+            {"path": "addons/ash_pistol/lua", "type": "tree"},
+            {"path": "addons/ash_pistol/lua/weapons", "type": "tree"},
+            {"path": "addons/ash_pistol/lua/weapons/weapon_ash_pistol.lua", "type": "blob", "size": 38450}
+        ])
+
+        root = window.tree.topLevelItem(0)
+        addon = root.child(0)
+        lua = addon.child(0)
+        weapons = lua.child(0)
+        weapon = weapons.child(0)
+        weapon.setCheckState(0, Qt.CheckState.Checked)
+
+        self.assertEqual(
+            window.selected_file_paths(),
+            ["addons/ash_pistol/lua/weapons/weapon_ash_pistol.lua"]
+        )
+        self.assertEqual(root.checkState(0), Qt.CheckState.PartiallyChecked)
+        self.assertEqual(addon.checkState(0), Qt.CheckState.PartiallyChecked)
+        self.assertEqual(lua.checkState(0), Qt.CheckState.PartiallyChecked)
+        self.assertEqual(weapons.checkState(0), Qt.CheckState.PartiallyChecked)
+        self.assertEqual(weapon.checkState(0), Qt.CheckState.Checked)
+        self.assertFalse(window.selected_folders)
         window.close()
 
     def test_partial_folder_event_does_not_select_siblings(self):
