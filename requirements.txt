@@ -1,2 +1,0 @@
-PySide6-Essentials>=6.8,<7
-Pillow>=10,<12

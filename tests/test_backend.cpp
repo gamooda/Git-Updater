@@ -1,0 +1,148 @@
+#include <QtTest>
+#include <stdexcept>
+
+#include "backend.h"
+#include "gamemanager.h"
+
+class BackendTests final : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void safeRelativePaths()
+    {
+        QVERIFY(Backend::isSafeRelativePath(QStringLiteral("lua/weapons/weapon.lua")));
+        QVERIFY(Backend::isSafeRelativePath(QStringLiteral("readme.md")));
+        QVERIFY(!Backend::isSafeRelativePath(QStringLiteral("../secret.txt")));
+        QVERIFY(!Backend::isSafeRelativePath(QStringLiteral("lua/../secret.txt")));
+        QVERIFY(!Backend::isSafeRelativePath(QStringLiteral("/root/file")));
+        QVERIFY(!Backend::isSafeRelativePath(QStringLiteral("C:/root/file")));
+        QVERIFY(!Backend::isSafeRelativePath(QStringLiteral("lua\\weapon.lua")));
+        QVERIFY(!Backend::isSafeRelativePath(QStringLiteral("lua//weapon.lua")));
+    }
+
+    void oneFileDownloadMapping()
+    {
+        const auto mapping = Backend::buildDownloadMapping({QStringLiteral("addons/ash/lua/weapon.lua")});
+        QCOMPARE(mapping.size(), 1);
+        QCOMPARE(mapping.value(QStringLiteral("addons/ash/lua/weapon.lua")), QStringLiteral("weapon.lua"));
+    }
+
+    void selectedFolderDownloadMapping()
+    {
+        const QStringList files{
+            QStringLiteral("addons/ash/lua/weapon.lua"),
+            QStringLiteral("addons/ash/materials/flame.vmt")
+        };
+        const auto mapping = Backend::buildDownloadMapping(files, {QStringLiteral("addons/ash")});
+        QCOMPARE(mapping.size(), 2);
+        QCOMPARE(mapping.value(QStringLiteral("addons/ash/lua/weapon.lua")), QStringLiteral("ash/lua/weapon.lua"));
+        QCOMPARE(mapping.value(QStringLiteral("addons/ash/materials/flame.vmt")), QStringLiteral("ash/materials/flame.vmt"));
+    }
+
+    void commonFolderDownloadMapping()
+    {
+        const QStringList files{
+            QStringLiteral("src/main.cpp"),
+            QStringLiteral("src/ui/window.cpp")
+        };
+        const auto mapping = Backend::buildDownloadMapping(files);
+        QCOMPARE(mapping.size(), 2);
+        QCOMPARE(mapping.value(QStringLiteral("src/main.cpp")), QStringLiteral("main.cpp"));
+        QCOMPARE(mapping.value(QStringLiteral("src/ui/window.cpp")), QStringLiteral("ui/window.cpp"));
+    }
+
+
+    void multipleSelectedFoldersKeepTheirNames()
+    {
+        const QStringList files{
+            QStringLiteral("addons/ash/lua/weapon.lua"),
+            QStringLiteral("effects/heat/heat.pcf")
+        };
+        const auto mapping = Backend::buildDownloadMapping(
+            files,
+            {QStringLiteral("addons/ash"), QStringLiteral("effects/heat")}
+        );
+        QCOMPARE(mapping.value(QStringLiteral("addons/ash/lua/weapon.lua")), QStringLiteral("ash/lua/weapon.lua"));
+        QCOMPARE(mapping.value(QStringLiteral("effects/heat/heat.pcf")), QStringLiteral("heat/heat.pcf"));
+    }
+
+    void compareSnapshots()
+    {
+        const QMap<QString, QString> previous{
+            {QStringLiteral("old.lua"), QStringLiteral("a")},
+            {QStringLiteral("same.lua"), QStringLiteral("b")},
+            {QStringLiteral("changed.lua"), QStringLiteral("c")}
+        };
+        const QMap<QString, QString> current{
+            {QStringLiteral("same.lua"), QStringLiteral("b")},
+            {QStringLiteral("changed.lua"), QStringLiteral("new")},
+            {QStringLiteral("added.lua"), QStringLiteral("d")}
+        };
+        const QVariantMap diff = Backend::compareSnapshots(previous, current);
+        QCOMPARE(diff.value(QStringLiteral("added")).toStringList(), QStringList{QStringLiteral("added.lua")});
+        QCOMPARE(diff.value(QStringLiteral("modified")).toStringList(), QStringList{QStringLiteral("changed.lua")});
+        QCOMPARE(diff.value(QStringLiteral("removed")).toStringList(), QStringList{QStringLiteral("old.lua")});
+    }
+
+    void localChangesNeverDeleteRemoteFiles()
+    {
+        const QMap<QString, QString> remote{
+            {QStringLiteral("one.lua"), QStringLiteral("a")},
+            {QStringLiteral("two.lua"), QStringLiteral("b")}
+        };
+        const QMap<QString, QString> local{
+            {QStringLiteral("one.lua"), QStringLiteral("changed")},
+            {QStringLiteral("extra.lua"), QStringLiteral("c")}
+        };
+        const QVariantMap diff = Backend::compareLocalToRemote(remote, local);
+        QCOMPARE(diff.value(QStringLiteral("added")).toStringList(), QStringList{QStringLiteral("two.lua")});
+        QCOMPARE(diff.value(QStringLiteral("modified")).toStringList(), QStringList{QStringLiteral("one.lua")});
+        QVERIFY(diff.value(QStringLiteral("removed")).toStringList().isEmpty());
+    }
+
+    void trackedRemotePathsRejectTraversal()
+    {
+        QVERIFY_EXCEPTION_THROWN(
+            Backend::trackedRemotePaths(QStringLiteral("addons/ash"), {QStringLiteral("../outside.lua")}),
+            std::runtime_error
+        );
+    }
+
+    void gameLaunchArguments()
+    {
+        const auto args = GameManager::buildArguments(
+            QStringLiteral("C:/Steam/steamapps/common/GarrysMod/bin/hl2.exe"),
+            QStringLiteral("gm_construct"),
+            QStringLiteral("windowed"),
+            QStringLiteral("1920x1080")
+        );
+        QVERIFY(args.contains(QStringLiteral("-steam")));
+        QVERIFY(args.contains(QStringLiteral("-game")));
+        QVERIFY(args.contains(QStringLiteral("garrysmod")));
+        QVERIFY(args.contains(QStringLiteral("-windowed")));
+        QVERIFY(args.contains(QStringLiteral("-w")));
+        QVERIFY(args.contains(QStringLiteral("1920")));
+        QVERIFY(args.contains(QStringLiteral("+map")));
+        QVERIFY(args.contains(QStringLiteral("gm_construct")));
+    }
+
+    void gameLaunchRejectsInvalidMap()
+    {
+        QVERIFY_EXCEPTION_THROWN(
+            GameManager::buildArguments(QStringLiteral("gmod.exe"), QStringLiteral("../escape"), QStringLiteral("fullscreen"), QString()),
+            std::runtime_error
+        );
+    }
+
+    void gameLaunchRejectsInvalidResolution()
+    {
+        QVERIFY_EXCEPTION_THROWN(
+            GameManager::buildArguments(QStringLiteral("gmod.exe"), QStringLiteral("gm_construct"), QStringLiteral("fullscreen"), QStringLiteral("0x0")),
+            std::runtime_error
+        );
+    }
+};
+
+QTEST_GUILESS_MAIN(BackendTests)
+#include "test_backend.moc"

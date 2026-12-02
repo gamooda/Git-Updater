@@ -1,0 +1,908 @@
+#include "backend.h"
+
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QDirIterator>
+#include <QEventLoop>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QProcess>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QTemporaryFile>
+#include <QTimer>
+#include <QUrl>
+#include <QUrlQuery>
+#include <QDateTime>
+#include <QRegularExpression>
+
+#include <stdexcept>
+#include <algorithm>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
+#ifndef APP_VERSION
+#define APP_VERSION "0.4.0"
+#endif
+
+#ifndef APP_REPOSITORY
+#define APP_REPOSITORY "gamooda/Git-Updater"
+#endif
+
+namespace Backend {
+namespace {
+
+QString apiRoot()
+{
+    return QStringLiteral("https://api.github.com");
+}
+
+QString userAgent()
+{
+    return QStringLiteral("Git-Updater/") + appVersion();
+}
+
+QByteArray networkRequest(const QUrl& url,
+                          const QString& token = {},
+                          const QByteArray& accept = "application/vnd.github+json",
+                          int timeoutMs = 45000,
+                          const Progress& progress = {})
+{
+    QNetworkAccessManager manager;
+    QNetworkRequest request(url);
+    request.setRawHeader("User-Agent", userAgent().toUtf8());
+    request.setRawHeader("Accept", accept);
+    request.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
+    if (!token.isEmpty())
+        request.setRawHeader("Authorization", QByteArray("Bearer ") + token.toUtf8());
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(timeoutMs);
+
+    QNetworkReply* reply = manager.get(request);
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
+        reply->abort();
+        loop.quit();
+    });
+    timeout.start(timeoutMs + 500);
+    loop.exec();
+    timeout.stop();
+
+    const QByteArray data = reply->readAll();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QString networkMessage = reply->errorString();
+    reply->deleteLater();
+
+    if (status == 401)
+        throw std::runtime_error("GitHub отклонил авторизацию. Переподключи аккаунт.");
+    if (status == 403) {
+        QString detail = QString::fromUtf8(data);
+        QJsonParseError parseError;
+        const QJsonDocument document = QJsonDocument::fromJson(data, &parseError);
+        if (parseError.error == QJsonParseError::NoError && document.isObject())
+            detail = document.object().value("message").toString(detail);
+        throw std::runtime_error(QString("GitHub ограничил запрос или не выдал нужные права: %1").arg(detail).toStdString());
+    }
+    if (status == 404)
+        throw std::runtime_error("Репозиторий, ветка или файл не найдены либо нет доступа.");
+    if (status >= 400)
+        throw std::runtime_error(QString("Ошибка GitHub API (%1): %2").arg(status).arg(QString::fromUtf8(data)).toStdString());
+    if (networkError != QNetworkReply::NoError)
+        throw std::runtime_error(QString("Не удалось подключиться к GitHub: %1").arg(networkMessage).toStdString());
+    if (status == 0 && data.isEmpty())
+        throw std::runtime_error("Сервер не вернул ответ. Проверь подключение к интернету.");
+
+    Q_UNUSED(progress)
+    return data;
+}
+
+QJsonDocument jsonRequest(const QUrl& url,
+                          const QString& token = {},
+                          const QByteArray& accept = "application/vnd.github+json",
+                          int timeoutMs = 45000)
+{
+    const QByteArray bytes = networkRequest(url, token, accept, timeoutMs);
+    QJsonParseError error;
+    const QJsonDocument document = QJsonDocument::fromJson(bytes, &error);
+    if (error.error != QJsonParseError::NoError)
+        throw std::runtime_error(QString("GitHub вернул некорректный JSON: %1").arg(error.errorString()).toStdString());
+    return document;
+}
+
+QString encodedPath(const QString& path)
+{
+    return QString::fromLatin1(QUrl::toPercentEncoding(path, "/"));
+}
+
+QString runCli(const QStringList& arguments, int timeoutMs = 15000, const QByteArray& input = {})
+{
+    const QString executable = githubCliPath();
+    if (executable.isEmpty())
+        throw std::runtime_error("GitHub CLI не найден. Используй готовую сборку Git-Updater или установи GitHub CLI.");
+
+    QProcess process;
+    process.setProgram(executable);
+    process.setArguments(arguments);
+    process.setProcessChannelMode(QProcess::SeparateChannels);
+    process.start();
+    if (!process.waitForStarted(5000))
+        throw std::runtime_error(QString("Не удалось запустить GitHub CLI: %1").arg(process.errorString()).toStdString());
+    if (!input.isEmpty()) {
+        process.write(input);
+        process.closeWriteChannel();
+    }
+    if (!process.waitForFinished(timeoutMs)) {
+        process.kill();
+        process.waitForFinished(1500);
+        throw std::runtime_error("GitHub CLI не ответил за отведённое время.");
+    }
+    const QByteArray standardOutput = process.readAllStandardOutput();
+    const QByteArray standardError = process.readAllStandardError();
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        QString message = QString::fromUtf8(standardError).trimmed();
+        if (message.isEmpty())
+            message = QString::fromUtf8(standardOutput).trimmed();
+        if (message.isEmpty())
+            message = "Команда GitHub CLI завершилась с ошибкой.";
+        throw std::runtime_error(message.toStdString());
+    }
+    return QString::fromUtf8(standardOutput).trimmed();
+}
+
+bool pathInside(const QString& root, const QString& path)
+{
+#ifdef Q_OS_WIN
+    return path.compare(root, Qt::CaseInsensitive) == 0
+        || path.startsWith(root.endsWith(QDir::separator()) ? root : root + QDir::separator(), Qt::CaseInsensitive);
+#else
+    return path == root || path.startsWith(root.endsWith(QDir::separator()) ? root : root + QDir::separator());
+#endif
+}
+
+QStringList sortedKeys(const QMap<QString, QString>& map)
+{
+    QStringList keys = map.keys();
+    std::sort(keys.begin(), keys.end());
+    return keys;
+}
+
+QVariantList stringListVariant(const QStringList& values)
+{
+    QVariantList result;
+    result.reserve(values.size());
+    for (const QString& value : values)
+        result.push_back(value);
+    return result;
+}
+
+QMap<QString, QString> snapshotFromVariant(const QVariant& value)
+{
+    QMap<QString, QString> result;
+    const QVariantMap map = value.toMap();
+    for (auto it = map.cbegin(); it != map.cend(); ++it)
+        result.insert(it.key(), it.value().toString());
+    return result;
+}
+
+QString versionKey(const QString& version)
+{
+    static const QRegularExpression digits(QStringLiteral("\\d+"));
+    QRegularExpressionMatchIterator iterator = digits.globalMatch(version);
+    QStringList values;
+    while (iterator.hasNext() && values.size() < 4)
+        values.push_back(iterator.next().captured(0));
+    while (values.size() < 4)
+        values.push_back(QStringLiteral("0"));
+    return values.join(QLatin1Char('.'));
+}
+
+bool versionGreater(const QString& left, const QString& right)
+{
+    const QStringList a = versionKey(left).split(QLatin1Char('.'));
+    const QStringList b = versionKey(right).split(QLatin1Char('.'));
+    for (qsizetype i = 0; i < qMin(a.size(), b.size()); ++i) {
+        const qulonglong av = a[i].toULongLong();
+        const qulonglong bv = b[i].toULongLong();
+        if (av != bv)
+            return av > bv;
+    }
+    return false;
+}
+
+QString safeReleaseUrl(const QString& url)
+{
+    const QUrl parsed(url);
+    if (parsed.scheme() != QStringLiteral("https") || parsed.host().compare(QStringLiteral("github.com"), Qt::CaseInsensitive) != 0)
+        throw std::runtime_error("Недопустимый адрес файла обновления.");
+    return url;
+}
+
+}
+
+QString appVersion()
+{
+    return QStringLiteral(APP_VERSION);
+}
+
+QString appRepository()
+{
+    return QStringLiteral(APP_REPOSITORY);
+}
+
+QString downloadsDefaultPath()
+{
+    QString path = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (path.isEmpty())
+        path = QDir::homePath() + QStringLiteral("/Downloads");
+    QDir().mkpath(path);
+    return QDir(path).absolutePath();
+}
+
+QString githubCliPath()
+{
+    const QString base = QCoreApplication::applicationDirPath();
+    const QStringList candidates{
+        QDir(base).filePath(QStringLiteral("vendor/gh/gh.exe")),
+        QDir(base).filePath(QStringLiteral("gh.exe")),
+        QDir(QDir::currentPath()).filePath(QStringLiteral("vendor/gh/gh.exe")),
+        QDir(QDir::currentPath()).filePath(QStringLiteral("gh.exe"))
+    };
+    for (const QString& candidate : candidates) {
+        if (QFileInfo(candidate).isFile())
+            return QFileInfo(candidate).absoluteFilePath();
+    }
+    return QStandardPaths::findExecutable(QStringLiteral("gh"));
+}
+
+bool githubCliAvailable()
+{
+    return !githubCliPath().isEmpty();
+}
+
+bool githubAuthenticated(int timeoutMs)
+{
+    if (!githubCliAvailable())
+        return false;
+    try {
+        runCli({QStringLiteral("auth"), QStringLiteral("status"), QStringLiteral("--hostname"), QStringLiteral("github.com")}, timeoutMs);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+QString githubToken()
+{
+    return runCli({QStringLiteral("auth"), QStringLiteral("token"), QStringLiteral("--hostname"), QStringLiteral("github.com")}, 15000);
+}
+
+bool githubLogout(const QString& username, QString* error)
+{
+    QStringList arguments{QStringLiteral("auth"), QStringLiteral("logout"), QStringLiteral("--hostname"), QStringLiteral("github.com")};
+    if (!username.isEmpty())
+        arguments << QStringLiteral("--user") << username;
+    try {
+        runCli(arguments, 30000, QByteArray("y\n"));
+        return true;
+    } catch (const std::exception& exception) {
+        if (error)
+            *error = QString::fromUtf8(exception.what());
+        return false;
+    }
+}
+
+QJsonObject currentUser(const QString& token)
+{
+    return jsonRequest(QUrl(apiRoot() + QStringLiteral("/user")), token).object();
+}
+
+QJsonArray repositories(const QString& token)
+{
+    QJsonArray result;
+    int page = 1;
+    while (true) {
+        QUrl url(apiRoot() + QStringLiteral("/user/repos"));
+        QUrlQuery query;
+        query.addQueryItem(QStringLiteral("per_page"), QStringLiteral("100"));
+        query.addQueryItem(QStringLiteral("page"), QString::number(page));
+        query.addQueryItem(QStringLiteral("sort"), QStringLiteral("updated"));
+        query.addQueryItem(QStringLiteral("direction"), QStringLiteral("desc"));
+        query.addQueryItem(QStringLiteral("affiliation"), QStringLiteral("owner,collaborator,organization_member"));
+        url.setQuery(query);
+        const QJsonArray batch = jsonRequest(url, token).array();
+        if (batch.isEmpty())
+            break;
+        for (const QJsonValue& item : batch)
+            result.push_back(item);
+        if (batch.size() < 100)
+            break;
+        ++page;
+    }
+    return result;
+}
+
+QJsonArray repositoryTree(const QString& token, const QString& repository, const QString& branch)
+{
+    const QString ref = QString::fromLatin1(QUrl::toPercentEncoding(branch));
+    const QUrl url(apiRoot() + QStringLiteral("/repos/") + repository + QStringLiteral("/git/trees/") + ref + QStringLiteral("?recursive=1"));
+    const QJsonObject result = jsonRequest(url, token).object();
+    if (result.value(QStringLiteral("truncated")).toBool())
+        throw std::runtime_error("Репозиторий слишком большой для одного запроса дерева. Выбери другой репозиторий.");
+    return result.value(QStringLiteral("tree")).toArray();
+}
+
+QByteArray downloadFile(const QString& token, const QString& repository, const QString& branch, const QString& path)
+{
+    const QString ref = QString::fromLatin1(QUrl::toPercentEncoding(branch));
+    const QString fullPath = encodedPath(path);
+    const QUrl url(apiRoot() + QStringLiteral("/repos/") + repository + QStringLiteral("/contents/") + fullPath + QStringLiteral("?ref=") + ref);
+    return networkRequest(url, token, "application/vnd.github.raw+json", 45000);
+}
+
+QByteArray downloadAvatar(const QString& url)
+{
+    const QUrl parsed(url);
+    if (parsed.scheme() != QStringLiteral("https"))
+        return {};
+    try {
+        return networkRequest(parsed, {}, "image/*", 20000);
+    } catch (...) {
+        return {};
+    }
+}
+
+bool isSafeRelativePath(const QString& path)
+{
+    if (path.isEmpty() || path.contains(QChar(0)) || path.contains(QLatin1Char('\\')) || path.contains(QLatin1Char(':')))
+        return false;
+    if (path.startsWith(QLatin1Char('/')) || QDir::isAbsolutePath(path))
+        return false;
+    const QStringList parts = path.split(QLatin1Char('/'), Qt::KeepEmptyParts);
+    if (parts.isEmpty())
+        return false;
+    for (const QString& part : parts) {
+        if (part.isEmpty() || part == QStringLiteral(".") || part == QStringLiteral(".."))
+            return false;
+    }
+    return true;
+}
+
+QMap<QString, QString> buildDownloadMapping(const QStringList& rawFilePaths, const QSet<QString>& selectedFolders)
+{
+    QStringList files = rawFilePaths;
+    files.removeDuplicates();
+    std::sort(files.begin(), files.end());
+    if (files.isEmpty())
+        return {};
+
+    QStringList folders = selectedFolders.values();
+    for (QString& folder : folders) {
+        while (folder.startsWith(QLatin1Char('/')))
+            folder.remove(0, 1);
+        while (folder.endsWith(QLatin1Char('/')))
+            folder.chop(1);
+    }
+
+    QStringList matching;
+    for (const QString& folder : folders) {
+        if (folder.isEmpty())
+            continue;
+        const QString prefix = folder + QLatin1Char('/');
+        if (std::all_of(files.begin(), files.end(), [&](const QString& path) { return path.startsWith(prefix); }))
+            matching.push_back(folder);
+    }
+
+    QMap<QString, QString> mapping;
+    if (files.size() == 1 && matching.isEmpty()) {
+        const QString path = files.first();
+        mapping.insert(path, path.section(QLatin1Char('/'), -1));
+        return mapping;
+    }
+
+    if (!matching.isEmpty()) {
+        std::sort(matching.begin(), matching.end(), [](const QString& a, const QString& b) {
+            return a.count(QLatin1Char('/')) > b.count(QLatin1Char('/'));
+        });
+        const QString folder = matching.first();
+        const QString folderName = folder.section(QLatin1Char('/'), -1);
+        for (const QString& path : files)
+            mapping.insert(path, folderName + QLatin1Char('/') + path.mid(folder.size() + 1));
+        return mapping;
+    }
+
+    if (!folders.isEmpty()) {
+        for (const QString& path : files) {
+            QString prefix;
+            for (const QString& folder : folders) {
+                if (folder.isEmpty())
+                    continue;
+                if (path.startsWith(folder + QLatin1Char('/')) && (prefix.isEmpty() || folder.size() > prefix.size()))
+                    prefix = folder;
+            }
+            if (prefix.isEmpty())
+                mapping.insert(path, path.section(QLatin1Char('/'), -1));
+            else
+                mapping.insert(path, prefix.section(QLatin1Char('/'), -1) + QLatin1Char('/') + path.mid(prefix.size() + 1));
+        }
+        return mapping;
+    }
+
+    QStringList common;
+    const QStringList firstParents = files.first().split(QLatin1Char('/'));
+    const qsizetype parentCount = firstParents.size() - 1;
+    for (qsizetype index = 0; index < parentCount; ++index) {
+        const QString part = firstParents[index];
+        const bool same = std::all_of(files.begin(), files.end(), [&](const QString& path) {
+            const QStringList parts = path.split(QLatin1Char('/'));
+            return index < parts.size() - 1 && parts[index] == part;
+        });
+        if (!same)
+            break;
+        common.push_back(part);
+    }
+    const qsizetype commonCount = common.size();
+    for (const QString& path : files) {
+        const QStringList parts = path.split(QLatin1Char('/'));
+        mapping.insert(path, parts.mid(commonCount).join(QLatin1Char('/')));
+    }
+    return mapping;
+}
+
+QVariantMap downloadFiles(const QString& token,
+                          const QString& repository,
+                          const QString& branch,
+                          const QMap<QString, QString>& fileMap,
+                          const QString& destination,
+                          const QSet<QString>& allowedFilePaths,
+                          Progress progress)
+{
+    if (fileMap.isEmpty())
+        return {{QStringLiteral("completed"), 0}, {QStringLiteral("total"), 0}, {QStringLiteral("failures"), QStringList{}}};
+
+    QDir().mkpath(destination);
+    const QString root = QFileInfo(destination).canonicalFilePath();
+    if (root.isEmpty() || !QFileInfo(root).isDir())
+        throw std::runtime_error("Папка для загрузки недоступна.");
+
+    QSet<QString> distinctTargets;
+    for (auto it = fileMap.cbegin(); it != fileMap.cend(); ++it) {
+        if (!isSafeRelativePath(it.key()) || !isSafeRelativePath(it.value()))
+            throw std::runtime_error("Список загрузки содержит небезопасный путь.");
+        if (distinctTargets.contains(it.value()))
+            throw std::runtime_error("Несколько файлов пытаются сохраниться под одним именем.");
+        distinctTargets.insert(it.value());
+    }
+
+    int completed = 0;
+    int index = 0;
+    QStringList failures;
+    const int total = fileMap.size();
+
+    for (auto it = fileMap.cbegin(); it != fileMap.cend(); ++it) {
+        ++index;
+        const QString sourcePath = it.key();
+        const QString relativeTarget = it.value();
+        if (!allowedFilePaths.contains(sourcePath)) {
+            failures.push_back(sourcePath + QStringLiteral(": файл отсутствует в выбранном дереве репозитория"));
+            if (progress)
+                progress(index, total, sourcePath);
+            continue;
+        }
+
+        QString target = QDir(root).filePath(relativeTarget);
+        target = QDir::cleanPath(target);
+        if (!pathInside(root, target)) {
+            failures.push_back(sourcePath + QStringLiteral(": путь выходит за пределы папки загрузки"));
+            if (progress)
+                progress(index, total, sourcePath);
+            continue;
+        }
+
+        const QFileInfo targetInfo(target);
+        if (targetInfo.isSymLink()) {
+            failures.push_back(sourcePath + QStringLiteral(": конечный путь является символической ссылкой"));
+            if (progress)
+                progress(index, total, sourcePath);
+            continue;
+        }
+
+        const QString parentDirectory = targetInfo.absolutePath();
+        if (!QDir().mkpath(parentDirectory)) {
+            failures.push_back(sourcePath + QStringLiteral(": не удалось создать папку назначения"));
+            if (progress)
+                progress(index, total, sourcePath);
+            continue;
+        }
+        const QString canonicalParent = QFileInfo(parentDirectory).canonicalFilePath();
+        if (canonicalParent.isEmpty() || !pathInside(root, canonicalParent)) {
+            failures.push_back(sourcePath + QStringLiteral(": путь назначения выходит за пределы папки загрузки"));
+            if (progress)
+                progress(index, total, sourcePath);
+            continue;
+        }
+
+        try {
+            const QByteArray bytes = downloadFile(token, repository, branch, sourcePath);
+            QSaveFile output(target);
+            if (!output.open(QIODevice::WriteOnly))
+                throw std::runtime_error(QString("Не удалось открыть файл назначения: %1").arg(output.errorString()).toStdString());
+            if (output.write(bytes) != bytes.size()) {
+                output.cancelWriting();
+                throw std::runtime_error(QString("Не удалось полностью записать файл: %1").arg(output.errorString()).toStdString());
+            }
+            if (!output.commit())
+                throw std::runtime_error(QString("Не удалось сохранить файл: %1").arg(output.errorString()).toStdString());
+            ++completed;
+        } catch (const std::exception& exception) {
+            failures.push_back(sourcePath + QStringLiteral(": ") + QString::fromUtf8(exception.what()));
+        }
+
+        if (progress)
+            progress(index, total, sourcePath);
+    }
+
+    return {
+        {QStringLiteral("completed"), completed},
+        {QStringLiteral("total"), total},
+        {QStringLiteral("failures"), stringListVariant(failures)}
+    };
+}
+
+QMap<QString, QString> folderSnapshot(const QJsonArray& entries, const QString& folderPath)
+{
+    QString folder = folderPath;
+    while (folder.startsWith(QLatin1Char('/')))
+        folder.remove(0, 1);
+    while (folder.endsWith(QLatin1Char('/')))
+        folder.chop(1);
+    if (!isSafeRelativePath(folder))
+        throw std::runtime_error("Некорректный путь отслеживаемой папки.");
+
+    const QString prefix = folder + QLatin1Char('/');
+    QMap<QString, QString> snapshot;
+    for (const QJsonValue& value : entries) {
+        const QJsonObject entry = value.toObject();
+        if (entry.value(QStringLiteral("type")).toString() != QStringLiteral("blob"))
+            continue;
+        const QString path = entry.value(QStringLiteral("path")).toString();
+        if (!path.startsWith(prefix))
+            continue;
+        const QString relative = path.mid(prefix.size());
+        if (!isSafeRelativePath(relative))
+            continue;
+        const QString sha = entry.value(QStringLiteral("sha")).toString();
+        if (!sha.isEmpty())
+            snapshot.insert(relative, sha);
+    }
+    return snapshot;
+}
+
+QMap<QString, QString> localFolderSnapshot(const QString& folderPath)
+{
+    const QString root = QFileInfo(folderPath).canonicalFilePath();
+    if (root.isEmpty() || !QFileInfo(root).isDir())
+        throw std::runtime_error("Локальная папка отслеживаемого аддона недоступна.");
+
+    QMap<QString, QString> snapshot;
+    QDirIterator iterator(root, QDir::Files | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDirIterator::Subdirectories);
+    while (iterator.hasNext()) {
+        const QString filePath = iterator.next();
+        const QFileInfo info(filePath);
+        if (info.isSymLink() || !info.isFile())
+            continue;
+        const QString relative = QDir(root).relativeFilePath(filePath).replace(QLatin1Char('\\'), QLatin1Char('/'));
+        if (!isSafeRelativePath(relative))
+            continue;
+
+        QFile file(filePath);
+        if (!file.open(QIODevice::ReadOnly))
+            throw std::runtime_error(QString("Не удалось проверить локальный файл %1: %2").arg(filePath, file.errorString()).toStdString());
+
+        QCryptographicHash hash(QCryptographicHash::Sha1);
+        const QByteArray header = QByteArray("blob ") + QByteArray::number(info.size()) + '\0';
+        hash.addData(header);
+        while (!file.atEnd()) {
+            const QByteArray chunk = file.read(1024 * 1024);
+            if (chunk.isEmpty() && file.error() != QFile::NoError)
+                throw std::runtime_error(QString("Ошибка чтения локального файла: %1").arg(filePath).toStdString());
+            hash.addData(chunk);
+        }
+        snapshot.insert(relative, QString::fromLatin1(hash.result().toHex()));
+    }
+    return snapshot;
+}
+
+QVariantMap compareLocalToRemote(const QMap<QString, QString>& remote, const QMap<QString, QString>& local)
+{
+    QStringList added;
+    QStringList modified;
+    for (auto it = remote.cbegin(); it != remote.cend(); ++it) {
+        const auto localIt = local.constFind(it.key());
+        if (localIt == local.cend())
+            added.push_back(it.key());
+        else if (localIt.value() != it.value())
+            modified.push_back(it.key());
+    }
+    std::sort(added.begin(), added.end());
+    std::sort(modified.begin(), modified.end());
+    return {
+        {QStringLiteral("added"), stringListVariant(added)},
+        {QStringLiteral("modified"), stringListVariant(modified)},
+        {QStringLiteral("removed"), QVariantList{}}
+    };
+}
+
+QVariantMap compareSnapshots(const QMap<QString, QString>& previous, const QMap<QString, QString>& current)
+{
+    QStringList added;
+    QStringList modified;
+    QStringList removed;
+    for (auto it = current.cbegin(); it != current.cend(); ++it) {
+        const auto old = previous.constFind(it.key());
+        if (old == previous.cend())
+            added.push_back(it.key());
+        else if (old.value() != it.value())
+            modified.push_back(it.key());
+    }
+    for (auto it = previous.cbegin(); it != previous.cend(); ++it) {
+        if (!current.contains(it.key()))
+            removed.push_back(it.key());
+    }
+    std::sort(added.begin(), added.end());
+    std::sort(modified.begin(), modified.end());
+    std::sort(removed.begin(), removed.end());
+    return {
+        {QStringLiteral("added"), stringListVariant(added)},
+        {QStringLiteral("modified"), stringListVariant(modified)},
+        {QStringLiteral("removed"), stringListVariant(removed)}
+    };
+}
+
+QMap<QString, QString> trackedRemotePaths(const QString& folderPath, const QStringList& relativePaths)
+{
+    QString folder = folderPath;
+    while (folder.startsWith(QLatin1Char('/')))
+        folder.remove(0, 1);
+    while (folder.endsWith(QLatin1Char('/')))
+        folder.chop(1);
+    if (!isSafeRelativePath(folder))
+        throw std::runtime_error("Некорректный путь отслеживаемой папки.");
+
+    QMap<QString, QString> result;
+    QStringList sorted = relativePaths;
+    sorted.removeDuplicates();
+    std::sort(sorted.begin(), sorted.end());
+    for (const QString& relative : sorted) {
+        if (!isSafeRelativePath(relative))
+            throw std::runtime_error("Некорректный путь в отслеживаемом аддоне.");
+        result.insert(folder + QLatin1Char('/') + relative, relative);
+    }
+    return result;
+}
+
+QVariantMap checkLatestRelease(const QString& currentVersion)
+{
+    const QUrl url(apiRoot() + QStringLiteral("/repos/") + appRepository() + QStringLiteral("/releases/latest"));
+    const QJsonObject release = jsonRequest(url, {}, "application/vnd.github+json", 25000).object();
+    const QString tag = release.value(QStringLiteral("tag_name")).toString().trimmed();
+    QString latest = tag;
+    if (latest.startsWith(QLatin1Char('v'), Qt::CaseInsensitive))
+        latest.remove(0, 1);
+
+    QJsonObject asset;
+    const QJsonArray assets = release.value(QStringLiteral("assets")).toArray();
+    for (const QJsonValue& value : assets) {
+        const QJsonObject item = value.toObject();
+        if (item.value(QStringLiteral("name")).toString().compare(QStringLiteral("Git-Updater.exe"), Qt::CaseInsensitive) == 0) {
+            asset = item;
+            break;
+        }
+    }
+
+    const bool available = versionGreater(latest, currentVersion);
+    if (available && asset.isEmpty())
+        throw std::runtime_error("В новом релизе отсутствует Git-Updater.exe.");
+
+    const QString releaseUrl = release.value(QStringLiteral("html_url")).toString();
+    const QString assetUrl = asset.value(QStringLiteral("browser_download_url")).toString();
+    if (available)
+        safeReleaseUrl(assetUrl);
+
+    return {
+        {QStringLiteral("phase"), available ? QStringLiteral("available") : QStringLiteral("up_to_date")},
+        {QStringLiteral("current_version"), currentVersion},
+        {QStringLiteral("latest_version"), latest.isEmpty() ? currentVersion : latest},
+        {QStringLiteral("latest_tag"), tag},
+        {QStringLiteral("release_url"), releaseUrl},
+        {QStringLiteral("asset_url"), assetUrl},
+        {QStringLiteral("digest"), asset.value(QStringLiteral("digest")).toString()},
+        {QStringLiteral("update_available"), available}
+    };
+}
+
+QString downloadUpdate(const QString& assetUrl, const QString& expectedDigest, Progress progress)
+{
+    const QString safeUrl = safeReleaseUrl(assetUrl);
+    const QUrl url(safeUrl);
+    QNetworkAccessManager manager;
+    QNetworkRequest request(url);
+    request.setRawHeader("User-Agent", userAgent().toUtf8());
+    request.setRawHeader("Accept", "application/octet-stream");
+    request.setTransferTimeout(45000);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply* reply = manager.get(request);
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
+        reply->abort();
+        loop.quit();
+    });
+    timeout.start(45500);
+
+    QByteArray bytes;
+    QObject::connect(reply, &QIODevice::readyRead, &loop, [&]() {
+        bytes += reply->readAll();
+        if (bytes.size() > 250 * 1024 * 1024) {
+            reply->abort();
+            loop.quit();
+        }
+        if (progress) {
+            const int total = reply->header(QNetworkRequest::ContentLengthHeader).toInt();
+            progress(bytes.size(), total, QString("Скачано %1 МБ").arg(bytes.size() / 1048576.0, 0, 'f', 1));
+        }
+    });
+    loop.exec();
+    timeout.stop();
+    bytes += reply->readAll();
+    const auto error = reply->error();
+    const QString message = reply->errorString();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    reply->deleteLater();
+
+    if (bytes.size() > 250 * 1024 * 1024)
+        throw std::runtime_error("Размер обновления превышает допустимый предел.");
+    if (error != QNetworkReply::NoError || status >= 400)
+        throw std::runtime_error(QString("Не удалось скачать обновление: %1").arg(message).toStdString());
+    if (bytes.size() < 1024 || bytes.left(2) != "MZ")
+        throw std::runtime_error("Скачанный файл не является корректным Windows EXE.");
+
+    QString expected = expectedDigest.trimmed().toLower();
+    if (expected.startsWith(QStringLiteral("sha256:")))
+        expected = expected.mid(7);
+    if (!expected.isEmpty()) {
+        const QString actual = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        if (actual != expected)
+            throw std::runtime_error("Контрольная сумма обновления не совпадает.");
+    }
+
+    QTemporaryFile output(QDir::tempPath() + QStringLiteral("/Git-Updater-XXXXXX.exe"));
+    output.setAutoRemove(false);
+    if (!output.open())
+        throw std::runtime_error("Не удалось создать временный файл обновления.");
+    if (output.write(bytes) != bytes.size()) {
+        output.remove();
+        throw std::runtime_error("Не удалось записать файл обновления.");
+    }
+    output.flush();
+    const QString fileName = output.fileName();
+    output.close();
+    return fileName;
+}
+
+bool launchUpdate(const QString& downloadedFile, QString* error)
+{
+#ifndef Q_OS_WIN
+    if (error)
+        *error = QStringLiteral("Автоматическое обновление доступно только в Windows.");
+    return false;
+#else
+    const QString target = QFileInfo(QCoreApplication::applicationFilePath()).absoluteFilePath();
+    const QString source = QFileInfo(downloadedFile).absoluteFilePath();
+    if (!QFileInfo(target).isFile() || !QFileInfo(source).isFile()) {
+        if (error)
+            *error = QStringLiteral("Не удалось определить EXE приложения или скачанное обновление.");
+        return false;
+    }
+    QFile input(source);
+    if (!input.open(QIODevice::ReadOnly) || input.read(2) != "MZ") {
+        if (error)
+            *error = QStringLiteral("Файл обновления повреждён.");
+        return false;
+    }
+
+    const QString staged = target + QStringLiteral(".git-updater-new");
+    const QString backup = target + QStringLiteral(".git-updater-backup");
+    QFile::remove(staged);
+    if (!QFile::copy(source, staged)) {
+        if (error)
+            *error = QStringLiteral("Не удалось подготовить новую версию приложения.");
+        return false;
+    }
+
+    auto quoted = [](const QString& value) {
+        QString result = value;
+        result.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+        return QLatin1Char('"') + result + QLatin1Char('"');
+    };
+
+    const quint64 pid = GetCurrentProcessId();
+    const QString script = QStringList{
+        QStringLiteral("Option Explicit"),
+        QStringLiteral("Dim fso, shell, svc, processes, processId, targetExe, stagedExe, backupExe, scriptPath"),
+        QStringLiteral("Set fso = CreateObject(\"Scripting.FileSystemObject\")"),
+        QStringLiteral("Set shell = CreateObject(\"WScript.Shell\")"),
+        QStringLiteral("Set svc = GetObject(\"winmgmts:\\\\.\\root\\cimv2\")"),
+        QStringLiteral("processId = ") + QString::number(pid),
+        QStringLiteral("targetExe = ") + quoted(target),
+        QStringLiteral("stagedExe = ") + quoted(staged),
+        QStringLiteral("backupExe = ") + quoted(backup),
+        QStringLiteral("scriptPath = WScript.ScriptFullName"),
+        QStringLiteral("Do"),
+        QStringLiteral("  Set processes = svc.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE ProcessId = \" & processId)"),
+        QStringLiteral("  If processes.Count = 0 Then Exit Do"),
+        QStringLiteral("  WScript.Sleep 400"),
+        QStringLiteral("Loop"),
+        QStringLiteral("On Error Resume Next"),
+        QStringLiteral("If fso.FileExists(backupExe) Then fso.DeleteFile backupExe, True"),
+        QStringLiteral("Err.Clear"),
+        QStringLiteral("If fso.FileExists(targetExe) Then fso.MoveFile targetExe, backupExe"),
+        QStringLiteral("If Err.Number <> 0 Then WScript.Quit 2"),
+        QStringLiteral("Err.Clear"),
+        QStringLiteral("fso.MoveFile stagedExe, targetExe"),
+        QStringLiteral("If Err.Number <> 0 Then"),
+        QStringLiteral("  If fso.FileExists(backupExe) Then fso.MoveFile backupExe, targetExe"),
+        QStringLiteral("  WScript.Quit 3"),
+        QStringLiteral("End If"),
+        QStringLiteral("Err.Clear"),
+        QStringLiteral("If Not fso.FileExists(targetExe) Then"),
+        QStringLiteral("  If fso.FileExists(backupExe) Then fso.MoveFile backupExe, targetExe"),
+        QStringLiteral("  WScript.Quit 4"),
+        QStringLiteral("End If"),
+        QStringLiteral("shell.Run Chr(34) & targetExe & Chr(34) & \" --restore-window\", 1, False"),
+        QStringLiteral("WScript.Sleep 7000"),
+        QStringLiteral("If fso.FileExists(backupExe) Then fso.DeleteFile backupExe, True"),
+        QStringLiteral("WScript.Sleep 500"),
+        QStringLiteral("If fso.FileExists(scriptPath) Then fso.DeleteFile scriptPath, True")
+    }.join(QStringLiteral("\r\n"));
+
+    const QString scriptPath = QDir(QDir::tempPath()).filePath(QStringLiteral("Git-Updater-update-") + QString::number(pid) + QStringLiteral(".vbs"));
+    QFile scriptFile(scriptPath);
+    if (!scriptFile.open(QIODevice::WriteOnly)) {
+        QFile::remove(staged);
+        if (error)
+            *error = QStringLiteral("Не удалось создать сценарий установки обновления.");
+        return false;
+    }
+    QByteArray utf16("\xFF\xFE", 2);
+    const auto encoded = script.toUtf16();
+    utf16.append(reinterpret_cast<const char*>(encoded.constData()), encoded.size() * 2);
+    scriptFile.write(utf16);
+    scriptFile.close();
+
+    if (!QProcess::startDetached(QStringLiteral("wscript.exe"), {QStringLiteral("//B"), scriptPath}, QFileInfo(target).absolutePath())) {
+        QFile::remove(scriptPath);
+        QFile::remove(staged);
+        if (error)
+            *error = QStringLiteral("Не удалось запустить установщик обновления.");
+        return false;
+    }
+    QFile::remove(source);
+    return true;
+#endif
+}
+
+}

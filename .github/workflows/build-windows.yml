@@ -1,4 +1,4 @@
-name: Build Git-Updater
+name: Build Git-Updater C++
 
 on:
   push:
@@ -10,22 +10,25 @@ permissions:
   contents: write
 
 concurrency:
-  group: git-updater-windows-build-v2
+  group: git-updater-cpp-windows
   cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - name: Install Qt 6.8.9
+        uses: jurplel/install-qt-action@v4
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements.txt
+          version: "6.8.9"
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtsvg
+          cache: true
 
       - name: Download GitHub CLI
         shell: pwsh
@@ -42,87 +45,83 @@ jobs:
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/cli/cli/trunk/LICENSE" -OutFile "vendor/gh/LICENSE-GITHUB-CLI.txt"
           & "vendor/gh/gh.exe" --version
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install "pyinstaller>=6.9,<7" pillow
-
-      - name: Download UPX
+      - name: Configure CMake
         shell: pwsh
         run: |
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/upx/upx/releases/latest" -Headers @{ "User-Agent" = "Git-Updater-Build" }
-          $asset = $release.assets | Where-Object { $_.name -match "win64\.zip$" } | Select-Object -First 1
-          if (-not $asset) { throw "Windows x64 UPX archive was not found." }
-          New-Item -ItemType Directory -Force -Path "tools/upx" | Out-Null
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "upx.zip"
-          Expand-Archive -Path "upx.zip" -DestinationPath "tools/upx-extracted" -Force
-          $upx = Get-ChildItem -Path "tools/upx-extracted" -Filter "upx.exe" -Recurse | Select-Object -First 1
-          if (-not $upx) { throw "upx.exe was not found in the downloaded archive." }
-          Copy-Item $upx.FullName "tools/upx/upx.exe"
-          & "tools/upx/upx.exe" --version
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DBUILD_TESTING=ON
 
-      - name: Generate application icon
-        run: python build_icon.py
+      - name: Build application and tests
+        run: cmake --build build --config Release --parallel
 
-      - name: Verify source, downloader, tracking and interface
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          python -m compileall -q main.py build_icon.py git_updater tests
-          python -m unittest discover -s tests -v
-
-      - name: Build executable
+      - name: Run C++ tests
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --optimize 2 --upx-dir "tools/upx" --exclude-module PySide6.QtNetwork --exclude-module PySide6.QtSql --exclude-module PySide6.QtTest --exclude-module PySide6.QtPrintSupport --exclude-module PySide6.QtOpenGL --exclude-module PySide6.QtConcurrent --exclude-module PySide6.QtDBus --name Git-Updater --icon "assets/app.ico" --add-data "assets/app.ico;assets" --add-data "assets/app.png;assets" --add-binary "vendor/gh/gh.exe;vendor/gh" main.py
-          Copy-Item "vendor/gh/LICENSE-GITHUB-CLI.txt" "dist/LICENSE-GITHUB-CLI.txt"
+          $env:PATH = "$env:QT_ROOT_DIR/bin;$env:PATH"
+          ctest --test-dir build -C Release --output-on-failure
 
-      - name: Create archive
+      - name: Deploy Qt libraries and plugins
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist/Git-Updater.exe", "dist/LICENSE-GITHUB-CLI.txt" -DestinationPath "Git-Updater-Windows-x64.zip" -Force
+          $exe = "build/Release/Git-Updater.exe"
+          if (-not (Test-Path $exe)) { throw "Git-Updater.exe was not produced." }
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          $deploy = Join-Path $env:QT_ROOT_DIR "bin/windeployqt.exe"
+          if (-not (Test-Path $deploy)) { throw "windeployqt.exe was not found under QT_ROOT_DIR." }
+          & $deploy --release --no-translations --compiler-runtime --dir "dist" $exe
+          if ($LASTEXITCODE -ne 0) { throw "windeployqt failed." }
+          Copy-Item $exe "dist/Git-Updater.exe" -Force
+          New-Item -ItemType Directory -Force -Path "dist/vendor/gh" | Out-Null
+          Copy-Item "vendor/gh/gh.exe" "dist/vendor/gh/gh.exe" -Force
+          Copy-Item "vendor/gh/LICENSE-GITHUB-CLI.txt" "dist/vendor/gh/LICENSE-GITHUB-CLI.txt" -Force
+          @"
+          Git-Updater is built with Qt 6 and dynamically links the Qt runtime libraries.
+          Qt source and license information: https://www.qt.io/licensing/
+          Qt Windows deployment documentation: https://doc.qt.io/qt-6/windows-deployment.html
+          GitHub CLI license: vendor/gh/LICENSE-GITHUB-CLI.txt
+          GitHub CLI project: https://github.com/cli/cli
+          "@ | Set-Content -Encoding UTF8 "dist/THIRD-PARTY-NOTICES.txt"
+          Get-ChildItem "dist"
+
+      - name: Create portable Windows x64 archive
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/*" -DestinationPath "Git-Updater-Windows-x64.zip" -Force
+          if (-not (Test-Path "Git-Updater-Windows-x64.zip")) { throw "Portable archive was not created." }
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: Git-Updater-Windows-x64
-          path: Git-Updater-Windows-x64.zip
+          path: |
+            Git-Updater-Windows-x64.zip
+            dist/Git-Updater.exe
           if-no-files-found: error
           retention-days: 30
 
       - name: Publish GitHub Release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $version = python -c "from git_updater import APP_VERSION; print(APP_VERSION)"
-          $tag = "v$version"
-          $gh = "vendor/gh/gh.exe"
-          & $gh release view $tag --repo "gamooda/Git-Updater" *> $null
-          if ($LASTEXITCODE -ne 0) {
-            & $gh release create $tag --repo "gamooda/Git-Updater" --title "Git-Updater $version" --target $env:GITHUB_SHA --notes "## Git-Updater $version
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.4.0
+          name: Git-Updater 0.4.0 - C++ / Qt 6
+          target_commitish: main
+          make_latest: true
+          overwrite_files: true
+          body: |
+            ## Git-Updater 0.4.0 — native C++ edition
 
-          - Универсальное скачивание файлов и папок из GitHub без привязки к Garry's Mod.
-          - Одиночный файл сохраняется напрямую под своим именем.
-          - Скачивание папки сохраняет её структуру внутри выбранной папки назначения.
-          - Отслеживание выбранных папок репозитория по SHA.
-          - Подтверждение пользователя перед загрузкой изменённых файлов.
-          - Удалённые на GitHub файлы не удаляются с компьютера автоматически.
-          - Обновление EXE с проверкой SHA-256 и перезапуском.
-          - Запуск Garry's Mod ждёт готовности Steam и повторяет команду, если первый запрос был прерван лицензионным соглашением или начальной загрузкой клиента.
-          - Проверяются все найденные варианты исполняемых файлов игры, включая 64-битный процесс.
-          - Отслеживаемые аддоны перемещены на второе место в навигации.
-          - Иконка EXE использует тот же GitHub-логотип, что и интерфейс.
-          - Проверка процессов и сканирование карт вынесены из GUI-потока; устранены периодические подвисания интерфейса.
-          - Плавная анимация состояния загрузки.
-          - Оверлеи перекрывают всю рабочую область, не закрывая системную панель заголовка.
-          - Проверка сохранённой авторизации выполняется в фоне с таймаутом 4 секунды; гостевой режим не блокируется.
-          - Автодополнение карты по BSP-файлам из garrysmod/maps.
-          - Удалены история загрузок и глобальный поиск; GMod перемещён в начало навигации.
-          - Обновлённый интерфейс Qt6 и SVG-иконки."
-            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release." }
-          }
-          & $gh release upload $tag "dist/Git-Updater.exe" "Git-Updater-Windows-x64.zip" --repo "gamooda/Git-Updater" --clobber
-          if ($LASTEXITCODE -ne 0) { throw "Не удалось загрузить файлы в GitHub Release." }
-          & $gh release view $tag --repo "gamooda/Git-Updater"
+            - Переписано на C++17 и Qt 6 Widgets.
+            - Сохранён тёмный интерфейс Git-Updater и SVG-иконки.
+            - GitHub CLI авторизация через браузер и device code.
+            - Просмотр доступных репозиториев и дерева файлов.
+            - Выбор отдельных файлов, нескольких файлов и папок.
+            - Подтверждение замены существующих файлов.
+            - Отслеживание папок по Git SHA с проверкой каждые 5 минут.
+            - Подтверждение новых и изменённых файлов; локальные файлы не удаляются автоматически.
+            - Запуск GMod через Steam, проверка процессов и автодополнение BSP-карт.
+            - Проверка обновлений EXE с SHA-256 и безопасной заменой.
+            - C++ unit tests в CI.
+            - ZIP содержит Qt DLL, плагины, GitHub CLI и необходимые компоненты для Windows x64.
+          files: |
+            dist/Git-Updater.exe
+            Git-Updater-Windows-x64.zip
