@@ -8,6 +8,7 @@ from git_updater.game_launcher import (
     build_gmod_arguments,
     find_gmod_installation,
     find_gmod_maps,
+    find_gmod_process_names,
     is_process_running,
     launch_gmod,
 )
@@ -54,6 +55,22 @@ class GameLauncherTests(unittest.TestCase):
             arguments = build_gmod_arguments(found_executable, "gm_construct")
             self.assertIn("-game", arguments)
             self.assertIn("garrysmod", arguments)
+
+    def test_finds_all_existing_game_process_variants(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            game_root, addons, executable = self.make_install(temporary)
+            (game_root / "gmod_win64.exe").write_bytes(b"test")
+            (game_root / "bin" / "win64").mkdir(parents=True)
+            (game_root / "bin" / "win64" / "hl2.exe").write_bytes(b"test")
+            self.assertEqual(
+                find_gmod_process_names(game_root),
+                ("gmod.exe", "gmod_win64.exe", "hl2.exe"),
+            )
+
+    def test_process_discovery_ignores_missing_variants(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            game_root, addons, executable = self.make_install(temporary)
+            self.assertEqual(find_gmod_process_names(game_root), ("gmod.exe",))
 
     def test_scans_bsp_files_from_maps_folder(self):
         with tempfile.TemporaryDirectory() as temporary:
