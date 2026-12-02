@@ -1,6 +1,11 @@
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image
+from PySide6.QtCore import QByteArray, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtSvg import QSvgRenderer
+
+from git_updater.icons import PATHS
 
 
 ROOT = Path(__file__).resolve().parent
@@ -9,32 +14,31 @@ ASSET_DIR.mkdir(parents=True, exist_ok=True)
 
 SCALE = 4
 SIZE = 256
-canvas = Image.new("RGBA", (SIZE * SCALE, SIZE * SCALE), (0, 0, 0, 0))
-draw = ImageDraw.Draw(canvas)
+canvas = QPixmap(SIZE * SCALE, SIZE * SCALE)
+canvas.fill(Qt.GlobalColor.transparent)
 
+svg = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" '
+    'fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+    + PATHS["github"]
+    + "</svg>"
+)
+renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
 
-def point(value):
-    return int(round(value * SCALE))
+painter = QPainter(canvas)
+painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+painter.setBrush(QColor("#238636"))
+painter.setPen(QPen(QColor("#2ea043"), 4 * SCALE))
+painter.drawRoundedRect(QRectF(8 * SCALE, 8 * SCALE, 240 * SCALE, 240 * SCALE), 57 * SCALE, 57 * SCALE)
+renderer.render(painter, QRectF(52 * SCALE, 52 * SCALE, 152 * SCALE, 152 * SCALE))
+painter.end()
 
-
-def box(values):
-    return tuple(point(value) for value in values)
-
-
-draw.rounded_rectangle(box((8, 8, 248, 248)), radius=point(57), fill="#0d1117", outline="#30363d", width=point(5))
-line = "#e6edf3"
-green = "#3fb950"
-draw.line([(point(89), point(67)), (point(89), point(189))], fill=line, width=point(17))
-draw.line([(point(89), point(126)), (point(165), point(75))], fill=line, width=point(17))
-draw.ellipse(box((67, 45, 111, 89)), fill=green, outline="#0d1117", width=point(5))
-draw.ellipse(box((67, 167, 111, 211)), fill=line, outline="#0d1117", width=point(5))
-draw.ellipse(box((143, 53, 187, 97)), fill=green, outline="#0d1117", width=point(5))
-draw.ellipse(box((80, 117, 98, 135)), fill="#0d1117")
-
-image = canvas.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
-image.save(ASSET_DIR / "app.png")
-image.save(
-    ASSET_DIR / "app.ico",
+png_path = ASSET_DIR / "app.png"
+ico_path = ASSET_DIR / "app.ico"
+canvas.save(str(png_path), "PNG")
+Image.open(png_path).convert("RGBA").save(
+    ico_path,
     format="ICO",
-    sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)]
+    sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (24, 24), (16, 16)],
 )
