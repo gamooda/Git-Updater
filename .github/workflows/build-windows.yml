@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: git-updater-windows-build
+  group: git-updater-windows-build-v2
   cancel-in-progress: true
 
 jobs:
