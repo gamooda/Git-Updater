@@ -38,6 +38,8 @@ class DesktopInterfaceTests(unittest.TestCase):
         self.assertEqual(window.pages.count(), 4)
         self.assertEqual(len(window.nav_buttons), 4)
         self.assertEqual(window.nav_buttons[0].text(), "Запустить GMod")
+        self.assertEqual(window.nav_buttons[1].text(), "Отслеживаемые аддоны")
+        self.assertEqual(window.nav_buttons[2].text(), "Скачать из GitHub")
         self.assertEqual(window.game_launch_button.text(), "ЗАПУСТИТЬ GARRY'S MOD")
         self.assertEqual(window.windowTitle(), "Git-Updater")
         self.assertIs(window.welcome_overlay.parent(), window.content_area)
