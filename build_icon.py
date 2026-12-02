@@ -2,7 +2,7 @@ from pathlib import Path
 
 from PIL import Image
 from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtSvg import QSvgRenderer
 
 from git_updater.icons import PATHS
@@ -14,7 +14,7 @@ ASSET_DIR.mkdir(parents=True, exist_ok=True)
 
 SCALE = 4
 SIZE = 256
-canvas = QPixmap(SIZE * SCALE, SIZE * SCALE)
+canvas = QImage(SIZE * SCALE, SIZE * SCALE, QImage.Format.Format_ARGB32_Premultiplied)
 canvas.fill(Qt.GlobalColor.transparent)
 
 svg = (
