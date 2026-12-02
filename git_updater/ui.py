@@ -848,6 +848,14 @@ class MainWindow(QMainWindow):
         self.game_launch_started_at = 0.0
         self.game_launch_url = ""
         self.game_process_name = ""
+        self.game_process_names = []
+        self.game_steam_seen_at = 0.0
+        self.game_launch_attempts = 0
+        self.game_launch_last_attempt = 0.0
+        self._gmod_launch_max_attempts = 8
+        self._gmod_launch_retry_interval = 22.0
+        self._gmod_steam_stable_seconds = 8.0
+        self._gmod_launch_timeout = 210.0
         self._gmod_poll_in_progress = False
         self._gmod_installation_request_id = 0
         self.game_state_timer = QTimer(self)
@@ -966,8 +974,8 @@ class MainWindow(QMainWindow):
         self.nav_buttons = []
         nav_items = [
             ("Запустить GMod", "play", 0),
-            ("Скачать из GitHub", "download", 1),
             ("Отслеживаемые аддоны", "folder-check", 2),
+            ("Скачать из GitHub", "download", 1),
             ("Настройки", "settings", 3)
         ]
 
@@ -1784,6 +1792,7 @@ class MainWindow(QMainWindow):
         self.game_state_timer.stop()
         self.gmod_executable = None
         self.game_process_name = ""
+        self.game_process_names = []
         self._set_gmod_idle()
         self.game_addons_path_edit.setText(self.gmod_addons_path)
         if not self.gmod_addons_path:
@@ -1796,7 +1805,7 @@ class MainWindow(QMainWindow):
         self.game_launch_button.setEnabled(False)
 
         def task(progress):
-            from git_updater.game_launcher import find_gmod_installation, find_gmod_maps, is_process_running
+            from git_updater.game_launcher import find_gmod_installation, find_gmod_maps, find_gmod_process_names, is_process_running
 
             try:
                 game_root, executable = find_gmod_installation(addons_path)
@@ -1808,10 +1817,12 @@ class MainWindow(QMainWindow):
             except (OSError, ValueError):
                 maps = []
 
-            running = is_process_running(executable.name)
+            process_names = find_gmod_process_names(game_root)
+            running = is_process_running(process_names)
             return {
                 "game_root": str(game_root),
                 "executable": str(executable),
+                "process_names": process_names,
                 "maps": maps,
                 "running": running,
             }
@@ -1835,6 +1846,7 @@ class MainWindow(QMainWindow):
         self.game_executable_root = Path(result["game_root"])
         self.gmod_executable = Path(result["executable"])
         self.game_process_name = self.gmod_executable.name
+        self.game_process_names = list(result.get("process_names") or [self.game_process_name])
         self.game_install_status.setText(
             f"Найдена игра: {self.gmod_executable.name} · {self.game_executable_root}"
         )
@@ -1848,6 +1860,7 @@ class MainWindow(QMainWindow):
             return
         self.gmod_executable = None
         self.game_process_name = ""
+        self.game_process_names = []
         self._apply_gmod_maps([])
         self.game_install_status.setText(f"Ошибка проверки установки: {message}")
         self._set_gmod_idle()
@@ -1877,23 +1890,27 @@ class MainWindow(QMainWindow):
     def _set_gmod_waiting_steam(self):
         self.game_launch_phase = "waiting_steam"
         self.game_launch_started_at = time.monotonic()
+        self.game_steam_seen_at = 0.0
+        self.game_launch_attempts = 0
+        self.game_launch_last_attempt = 0.0
         self.game_launch_button.setText("ЗАПУСКАЕТСЯ STEAM...")
         self.game_launch_button.setEnabled(False)
         self.game_launch_button.setProperty("gameState", "waiting")
         self.game_launch_button.style().unpolish(self.game_launch_button)
         self.game_launch_button.style().polish(self.game_launch_button)
-        self.game_status_label.setText("Steam ещё не запущен. Открываю клиент и ожидаю его готовности...")
+        self.game_status_label.setText("Ожидаю полной загрузки Steam. Подтверди лицензионное соглашение или вход, если клиент их покажет. Команда запуска будет отправлена автоматически.")
         self.game_state_timer.start()
 
     def _set_gmod_waiting_game(self):
+        if self.game_launch_phase != "waiting_game":
+            self.game_launch_started_at = time.monotonic()
         self.game_launch_phase = "waiting_game"
-        self.game_launch_started_at = time.monotonic()
         self.game_launch_button.setText("ЗАПУСКАЕТСЯ GARRY'S MOD...")
         self.game_launch_button.setEnabled(False)
         self.game_launch_button.setProperty("gameState", "waiting")
         self.game_launch_button.style().unpolish(self.game_launch_button)
         self.game_launch_button.style().polish(self.game_launch_button)
-        self.game_status_label.setText("Steam запущен. Передаю команду запуска Garry's Mod...")
+        self.game_status_label.setText("Steam получил команду. Проверяю появление процесса Garry's Mod...")
         self.game_state_timer.start()
 
     def _set_gmod_running(self):
@@ -1903,59 +1920,88 @@ class MainWindow(QMainWindow):
         self.game_launch_button.setProperty("gameState", "running")
         self.game_launch_button.style().unpolish(self.game_launch_button)
         self.game_launch_button.style().polish(self.game_launch_button)
-        self.game_status_label.setText("Игра уже запущена. Повторный запуск заблокирован.")
+        self.game_status_label.setText("Игра запущена. Повторный запуск заблокирован.")
         self.game_state_timer.start()
 
     def _reset_gmod_launch(self, message):
         self.game_state_timer.stop()
         self.game_launch_url = ""
         self.game_launch_process = None
+        self.game_steam_seen_at = 0.0
+        self.game_launch_attempts = 0
+        self.game_launch_last_attempt = 0.0
         self._set_gmod_idle()
         self.game_status_label.setText(message)
 
     def _start_gmod_from_steam(self):
-        if not QDesktopServices.openUrl(QUrl(self.game_launch_url)):
-            self._reset_gmod_launch("Не удалось передать команду Steam. Проверь установку клиента.")
+        if self.game_launch_phase not in ("waiting_steam", "waiting_game"):
             return
+
+        now = time.monotonic()
+        if self.game_launch_last_attempt and now - self.game_launch_last_attempt < self._gmod_launch_retry_interval:
+            return
+
+        self.game_launch_last_attempt = now
+        if not QDesktopServices.openUrl(QUrl(self.game_launch_url)):
+            self.game_status_label.setText("Steam пока не принял команду. Повторю передачу автоматически...")
+            return
+
+        self.game_launch_attempts += 1
         self._set_gmod_waiting_game()
+        self.game_status_label.setText(
+            f"Команда передана Steam ({self.game_launch_attempts}/{self._gmod_launch_max_attempts}). "
+            "Ожидаю процесс игры. При первом запуске подтверди соглашение Steam, если оно появится."
+        )
 
     def _poll_gmod_state(self):
         from git_updater.game_launcher import is_process_running
 
         phase = self.game_launch_phase
         if phase == "waiting_steam":
-            process_name = "steam.exe"
-        elif phase in ("waiting_game", "running"):
-            process_name = self.game_process_name
-        elif phase == "idle" and self.gmod_executable:
-            process_name = self.gmod_executable.name
+            process_names = "steam.exe"
+        elif phase in ("waiting_game", "running", "idle"):
+            process_names = self.game_process_names or ([self.game_process_name] if self.game_process_name else [])
         else:
             return
 
-        if not process_name or self._gmod_poll_in_progress:
+        if not process_names or self._gmod_poll_in_progress:
             return
 
         self._gmod_poll_in_progress = True
 
         def task(progress):
-            return is_process_running(process_name)
+            return is_process_running(process_names)
 
         def success(running):
             self._gmod_poll_in_progress = False
             if self.game_launch_phase != phase:
                 return
+
+            now = time.monotonic()
+
             if phase == "waiting_steam":
                 if running:
-                    self._start_gmod_from_steam()
-                elif time.monotonic() - self.game_launch_started_at > 75:
-                    self._reset_gmod_launch("Steam не запустился. Проверь его установку и повтори попытку.")
+                    if not self.game_steam_seen_at:
+                        self.game_steam_seen_at = now
+                    elif now - self.game_steam_seen_at >= self._gmod_steam_stable_seconds:
+                        self._start_gmod_from_steam()
+                else:
+                    self.game_steam_seen_at = 0.0
+
+                if now - self.game_launch_started_at > 180:
+                    self._reset_gmod_launch("Steam не завершил запуск за отведённое время. Проверь клиент и повтори запуск.")
                 return
 
             if phase == "waiting_game":
                 if running:
                     self._set_gmod_running()
-                elif time.monotonic() - self.game_launch_started_at > 180:
-                    self._reset_gmod_launch("Steam получил команду, но процесс игры не найден. Проверь запуск в Steam.")
+                elif now - self.game_launch_started_at > self._gmod_launch_timeout:
+                    self._reset_gmod_launch("Garry's Mod не появился в процессах. Проверь соглашение Steam и статус игры, затем повтори запуск.")
+                elif (
+                    self.game_launch_attempts < self._gmod_launch_max_attempts
+                    and now - self.game_launch_last_attempt >= self._gmod_launch_retry_interval
+                ):
+                    self._start_gmod_from_steam()
                 return
 
             if phase == "running":
@@ -1963,7 +2009,7 @@ class MainWindow(QMainWindow):
                     self._reset_gmod_launch("Garry's Mod закрыт. Теперь игру можно запустить снова.")
                 return
 
-            if phase == "idle" and running and self.game_process_name.casefold() == process_name.casefold():
+            if phase == "idle" and running:
                 self._set_gmod_running()
 
         def failure(message):
@@ -1990,7 +2036,7 @@ class MainWindow(QMainWindow):
         self._set_gmod_checking()
 
         def task(progress):
-            from git_updater.game_launcher import is_process_running, launch_gmod
+            from git_updater.game_launcher import find_gmod_process_names, is_process_running, launch_gmod
 
             game_root, executable, arguments, launch_url = launch_gmod(
                 addons_path,
@@ -1998,11 +2044,13 @@ class MainWindow(QMainWindow):
                 display_mode=display_mode,
                 resolution=resolution,
             )
-            game_running = is_process_running(executable.name)
+            process_names = find_gmod_process_names(game_root)
+            game_running = is_process_running(process_names)
             steam_running = False if game_running else is_process_running("steam.exe")
             return {
                 "game_root": str(game_root),
                 "executable": str(executable),
+                "process_names": process_names,
                 "launch_url": launch_url,
                 "game_running": game_running,
                 "steam_running": steam_running,
@@ -2014,15 +2062,14 @@ class MainWindow(QMainWindow):
             self.game_executable_root = Path(result["game_root"])
             self.gmod_executable = Path(result["executable"])
             self.game_process_name = self.gmod_executable.name
+            self.game_process_names = list(result.get("process_names") or [self.game_process_name])
             self.game_launch_url = result["launch_url"]
 
             if result["game_running"]:
                 self._set_gmod_running()
-            elif result["steam_running"]:
-                self._start_gmod_from_steam()
             else:
                 self._set_gmod_waiting_steam()
-                if not QDesktopServices.openUrl(QUrl("steam://open/main")):
+                if not result["steam_running"] and not QDesktopServices.openUrl(QUrl("steam://open/main")):
                     self._reset_gmod_launch("Не удалось открыть Steam. Проверь установку клиента.")
 
         def failure(message):
