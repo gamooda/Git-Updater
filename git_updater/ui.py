@@ -926,8 +926,8 @@ class MainWindow(QMainWindow):
         self.tracked_page = self._build_tracked_page()
         self.settings_page = self._build_settings_page()
         self.pages.addWidget(self.game_page)
-        self.pages.addWidget(self.repo_page)
         self.pages.addWidget(self.tracked_page)
+        self.pages.addWidget(self.repo_page)
         self.pages.addWidget(self.settings_page)
         body.addWidget(self.pages, 1)
         self.navigate(0)
@@ -974,8 +974,8 @@ class MainWindow(QMainWindow):
         self.nav_buttons = []
         nav_items = [
             ("Запустить GMod", "play", 0),
-            ("Отслеживаемые аддоны", "folder-check", 2),
-            ("Скачать из GitHub", "download", 1),
+            ("Отслеживаемые аддоны", "folder-check", 1),
+            ("Скачать из GitHub", "download", 2),
             ("Настройки", "settings", 3)
         ]
 
@@ -1737,7 +1737,7 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(index)
         for button_index, item in enumerate(self.nav_buttons):
             item.setChecked(button_index == index)
-        if index == 2:
+        if index == 1:
             self.refresh_tracked_list()
         if index == 3:
             self.settings_path.setText(self.download_path)
