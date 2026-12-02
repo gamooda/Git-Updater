@@ -44,6 +44,24 @@ def find_gmod_installation(addons_folder):
     raise ValueError("В установке не найден gmod.exe или совместимый hl2.exe.")
 
 
+def find_gmod_process_names(game_root):
+    root = Path(game_root).expanduser().resolve()
+    names = []
+    seen = set()
+
+    for relative_path in EXECUTABLE_CANDIDATES:
+        executable = root / relative_path
+        if not executable.is_file():
+            continue
+        name = executable.name
+        key = name.casefold()
+        if key not in seen:
+            seen.add(key)
+            names.append(name)
+
+    return tuple(names)
+
+
 def find_gmod_maps(addons_folder):
     game_root, _ = find_gmod_installation(addons_folder)
     maps_directory = game_root / "garrysmod" / "maps"
