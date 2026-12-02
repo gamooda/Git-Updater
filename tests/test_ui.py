@@ -169,7 +169,7 @@ class DesktopInterfaceTests(unittest.TestCase):
             window._poll_gmod_state()
             self.assertLess(time.monotonic() - started, 0.1)
             self.assertTrue(self.wait_for(lambda: not window._gmod_poll_in_progress))
-            check.assert_called_once_with("gmod.exe")
+            check.assert_called_once_with(["gmod.exe"])
         window.close()
 
     def test_gmod_button_has_distinct_startup_states(self):
