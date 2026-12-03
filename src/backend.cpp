@@ -871,8 +871,12 @@ bool launchUpdate(const QString& downloadedFile, QString* error)
         return false;
     }
     QByteArray utf16("\xFF\xFE", 2);
-    const auto encoded = script.toUtf16();
-    utf16.append(reinterpret_cast<const char*>(encoded.constData()), encoded.size() * 2);
+    const ushort* encoded = script.utf16();
+    for (qsizetype i = 0; i < script.size(); ++i) {
+        const ushort character = encoded[i];
+        utf16.append(static_cast<char>(character & 0xff));
+        utf16.append(static_cast<char>((character >> 8) & 0xff));
+    }
     scriptFile.write(utf16);
     scriptFile.close();
 
