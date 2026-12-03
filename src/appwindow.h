@@ -192,6 +192,7 @@ private:
     QLabel* mainStatus_ = nullptr;
 
     QFrame* welcomeOverlay_ = nullptr;
+    QLabel* welcomeStatus_ = nullptr;
     QFrame* loadingOverlay_ = nullptr;
     QFrame* modalOverlay_ = nullptr;
     QLabel* loadingDetail_ = nullptr;
