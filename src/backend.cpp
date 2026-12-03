@@ -22,6 +22,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QRegularExpression>
 
 #include <stdexcept>
@@ -32,7 +33,7 @@
 #endif
 
 #ifndef APP_VERSION
-#define APP_VERSION "0.4.7"
+#define APP_VERSION "0.4.8"
 #endif
 
 #ifndef APP_REPOSITORY
@@ -68,12 +69,16 @@ QByteArray networkRequest(const QUrl& url,
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(timeoutMs);
 
+    QElapsedTimer elapsed;
+    elapsed.start();
     QNetworkReply* reply = manager.get(request);
     QEventLoop loop;
     QTimer timeout;
     timeout.setSingleShot(true);
+    bool timedOut = false;
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
+        timedOut = true;
         reply->abort();
         loop.quit();
     });
@@ -85,7 +90,17 @@ QByteArray networkRequest(const QUrl& url,
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QNetworkReply::NetworkError networkError = reply->error();
     const QString networkMessage = reply->errorString();
+    const QString finalHost = reply->url().host();
     reply->deleteLater();
+    AuthLog::write(QStringLiteral("Network request completed: host=%1 | path=%2 | finalHost=%3 | httpStatus=%4 | networkError=%5 | error=%6 | elapsedMs=%7 | bytes=%8 | timedOut=%9 | timeoutMs=%10")
+                       .arg(url.host(), url.path(), finalHost)
+                       .arg(status)
+                       .arg(static_cast<int>(networkError))
+                       .arg(networkMessage)
+                       .arg(elapsed.elapsed())
+                       .arg(data.size())
+                       .arg(timedOut)
+                       .arg(timeoutMs));
 
     const QString requestPath = url.path();
     if (url.host().compare(QStringLiteral("api.github.com"), Qt::CaseInsensitive) == 0
@@ -117,8 +132,12 @@ QByteArray networkRequest(const QUrl& url,
         throw std::runtime_error("Репозиторий, ветка или файл не найдены либо нет доступа.");
     if (status >= 400)
         throw std::runtime_error(QString("Ошибка GitHub API (%1): %2").arg(status).arg(QString::fromUtf8(data)).toStdString());
-    if (networkError != QNetworkReply::NoError)
-        throw std::runtime_error(QString("Не удалось подключиться к GitHub: %1").arg(networkMessage).toStdString());
+    if (networkError != QNetworkReply::NoError) {
+        const QString detail = timedOut
+            ? QStringLiteral("Истекло время ожидания запроса (%1 мс).").arg(timeoutMs)
+            : networkMessage;
+        throw std::runtime_error(QString("Не удалось подключиться к GitHub: %1").arg(detail).toStdString());
+    }
     if (status == 0 && data.isEmpty())
         throw std::runtime_error("Сервер не вернул ответ. Проверь подключение к интернету.");
 
@@ -247,6 +266,116 @@ QString safeReleaseUrl(const QString& url)
     return url;
 }
 
+QByteArray downloadReleaseAsset(const QString& url, const QByteArray& accept, qint64 maxBytes)
+{
+    const QString safeUrl = safeReleaseUrl(url);
+    QString curl = QStandardPaths::findExecutable(QStringLiteral("curl.exe"));
+    if (curl.isEmpty())
+        curl = QStandardPaths::findExecutable(QStringLiteral("curl"));
+
+    if (curl.isEmpty()) {
+        AuthLog::write(QStringLiteral("Release asset download: curl.exe not found; falling back to Qt Network."));
+        return networkRequest(QUrl(safeUrl), {}, accept, 120000);
+    }
+
+    QTemporaryFile output(QDir::tempPath() + QStringLiteral("/Git-Updater-release-XXXXXX.tmp"));
+    output.setAutoRemove(false);
+    if (!output.open())
+        throw std::runtime_error("Не удалось создать временный файл для загрузки GitHub CLI.");
+    const QString outputPath = output.fileName();
+    output.close();
+    QFile::remove(outputPath);
+
+    const QStringList arguments{
+        QStringLiteral("--location"),
+        QStringLiteral("--fail"),
+        QStringLiteral("--silent"),
+        QStringLiteral("--show-error"),
+        QStringLiteral("--retry"), QStringLiteral("1"),
+        QStringLiteral("--retry-delay"), QStringLiteral("1"),
+        QStringLiteral("--connect-timeout"), QStringLiteral("20"),
+        QStringLiteral("--max-time"), QStringLiteral("90"),
+        QStringLiteral("--max-filesize"), QString::number(maxBytes),
+        QStringLiteral("--proto"), QStringLiteral("=https"),
+        QStringLiteral("--user-agent"), userAgent(),
+        QStringLiteral("--header"), QStringLiteral("Accept: ") + QString::fromLatin1(accept),
+        QStringLiteral("--output"), outputPath,
+        safeUrl
+    };
+
+    AuthLog::write(QStringLiteral("Release asset download: curl first | executable=%1 | host=%2 | path=%3 | maxBytes=%4 | maxTimeSeconds=90")
+                       .arg(curl, QUrl(safeUrl).host(), QUrl(safeUrl).path())
+                       .arg(maxBytes));
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QProcess process;
+    process.setProgram(curl);
+    process.setArguments(arguments);
+    process.setProcessChannelMode(QProcess::SeparateChannels);
+    process.start();
+
+    if (!process.waitForStarted(10000)) {
+        QFile::remove(outputPath);
+        const QString error = process.errorString();
+        AuthLog::write(QStringLiteral("Release asset curl failed to start: %1").arg(error));
+        throw std::runtime_error(QString("Не удалось запустить curl.exe: %1").arg(error).toStdString());
+    }
+
+    while (!process.waitForFinished(250)) {
+    }
+
+    const QByteArray standardError = process.readAllStandardError();
+    const QByteArray standardOutput = process.readAllStandardOutput();
+    const int exitCode = process.exitCode();
+    const bool normalExit = process.exitStatus() == QProcess::NormalExit;
+    const QFileInfo outputInfo(outputPath);
+    const qint64 outputSize = outputInfo.exists() ? outputInfo.size() : 0;
+
+    AuthLog::write(QStringLiteral("Release asset curl finished: exitCode=%1 | normalExit=%2 | elapsedMs=%3 | outputBytes=%4 | stderr=%5 | stdout=%6")
+                       .arg(exitCode)
+                       .arg(normalExit)
+                       .arg(elapsed.elapsed())
+                       .arg(outputSize)
+                       .arg(QString::fromUtf8(standardError).trimmed())
+                       .arg(QString::fromUtf8(standardOutput).trimmed()));
+
+    if (!normalExit || exitCode != 0 || !outputInfo.exists() || outputSize <= 0 || outputSize > maxBytes) {
+        QFile::remove(outputPath);
+        const QString curlError = QString::fromUtf8(standardError).trimmed();
+        AuthLog::write(QStringLiteral("Release asset curl failed; retrying same HTTPS URL through Qt Network."));
+        try {
+            const QByteArray bytes = networkRequest(QUrl(safeUrl), {}, accept, 120000);
+            if (bytes.isEmpty() || bytes.size() > maxBytes)
+                throw std::runtime_error("Qt Network вернул файл недопустимого размера.");
+            AuthLog::write(QStringLiteral("Release asset Qt fallback succeeded; sizeBytes=%1.").arg(bytes.size()));
+            return bytes;
+        } catch (const std::exception& qtException) {
+            const QString detail = QStringLiteral("curl: %1 (код %2, размер %3 байт); Qt Network: %4")
+                .arg(curlError.isEmpty() ? QStringLiteral("нет подробностей от curl") : curlError)
+                .arg(exitCode)
+                .arg(outputSize)
+                .arg(QString::fromUtf8(qtException.what()));
+            AuthLog::write(QStringLiteral("Release asset download failed through both transports: %1").arg(detail));
+            throw std::runtime_error(QString("Не удалось скачать официальный файл GitHub CLI. %1").arg(detail).toStdString());
+        }
+    }
+
+    QFile downloaded(outputPath);
+    if (!downloaded.open(QIODevice::ReadOnly)) {
+        QFile::remove(outputPath);
+        throw std::runtime_error("Не удалось открыть скачанный файл GitHub CLI.");
+    }
+    const QByteArray bytes = downloaded.readAll();
+    downloaded.close();
+    QFile::remove(outputPath);
+
+    if (bytes.isEmpty() || bytes.size() > maxBytes)
+        throw std::runtime_error("Скачанный файл GitHub CLI имеет недопустимый размер.");
+
+    return bytes;
+}
+
 }
 
 QString appVersion()
@@ -331,8 +460,10 @@ QString ensureGitHubCli()
         || archiveSize <= 0 || archiveSize > 60 * 1024 * 1024)
         throw std::runtime_error("Не удалось найти официальный архив GitHub CLI для Windows x64.");
 
-    AuthLog::write(QStringLiteral("ensureGitHubCli: downloading official checksum list."));
-    const QByteArray checksumData = networkRequest(QUrl(safeReleaseUrl(checksumUrl)), {}, "text/plain", 45000);
+    AuthLog::write(QStringLiteral("ensureGitHubCli: downloading official checksum list through curl.exe with Qt Network fallback."));
+    const QByteArray checksumData = downloadReleaseAsset(checksumUrl, "text/plain", 2 * 1024 * 1024);
+    AuthLog::write(QStringLiteral("ensureGitHubCli: checksum list downloaded; sizeBytes=%1.")
+                       .arg(checksumData.size()));
     QString expectedHash;
     const QRegularExpression hashPattern(QStringLiteral("^([0-9a-fA-F]{64})\\s+\\*?") + QRegularExpression::escape(archiveName) + QStringLiteral("\\s*$"),
                                          QRegularExpression::CaseInsensitiveOption | QRegularExpression::MultilineOption);
@@ -342,8 +473,8 @@ QString ensureGitHubCli()
     if (expectedHash.isEmpty())
         throw std::runtime_error("Официальный файл контрольных сумм GitHub CLI не содержит запись для Windows x64.");
 
-    AuthLog::write(QStringLiteral("ensureGitHubCli: downloading official Windows x64 archive."));
-    const QByteArray archive = networkRequest(QUrl(safeReleaseUrl(archiveUrl)), {}, "application/octet-stream", 120000);
+    AuthLog::write(QStringLiteral("ensureGitHubCli: downloading official Windows x64 archive through curl.exe with Qt Network fallback."));
+    const QByteArray archive = downloadReleaseAsset(archiveUrl, "application/octet-stream", 60 * 1024 * 1024);
     AuthLog::write(QStringLiteral("ensureGitHubCli: archive downloaded; sizeBytes=%1.").arg(archive.size()));
     if (archive.size() < 4 || archive.size() > 60 * 1024 * 1024 || !archive.startsWith("PK"))
         throw std::runtime_error("Скачанный архив GitHub CLI повреждён.");

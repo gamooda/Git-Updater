@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(GitUpdater VERSION 0.4.7 LANGUAGES CXX)
+project(GitUpdater VERSION 0.4.8 LANGUAGES CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -18,7 +18,7 @@ qt_add_executable(Git-Updater WIN32
     resources/resources.qrc
 )
 target_link_libraries(Git-Updater PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Concurrent)
-target_compile_definitions(Git-Updater PRIVATE APP_VERSION="0.4.7" APP_REPOSITORY="gamooda/Git-Updater")
+target_compile_definitions(Git-Updater PRIVATE APP_VERSION="0.4.8" APP_REPOSITORY="gamooda/Git-Updater")
 if(MSVC)
     target_compile_options(Git-Updater PRIVATE /W4 /permissive- /utf-8 /EHsc)
     target_link_options(Git-Updater PRIVATE /SUBSYSTEM:WINDOWS)

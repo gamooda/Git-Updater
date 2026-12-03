@@ -11,7 +11,7 @@ int main(int argc, char* argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("Gamoda"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("github.com/gamooda"));
     QCoreApplication::setApplicationName(QStringLiteral("Git-Updater"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.4.7"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.4.8"));
 
     QFont font(QStringLiteral("Segoe UI"));
     font.setHintingPreference(QFont::PreferFullHinting);
