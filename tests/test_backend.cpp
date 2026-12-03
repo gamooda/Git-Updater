@@ -116,20 +116,26 @@ private slots:
         if (!qEnvironmentVariableIsSet("GIT_UPDATER_UPDATE_SMOKE"))
             QSKIP("Release download integration test is enabled in Windows CI only.");
 
-        const QVariantMap release = Backend::checkLatestRelease(QStringLiteral("0.0.0"));
-        QVERIFY(!release.value(QStringLiteral("asset_url")).toString().isEmpty());
-        QVERIFY(!release.value(QStringLiteral("digest")).toString().isEmpty());
+        try {
+            const QVariantMap release = Backend::checkLatestRelease(QStringLiteral("0.0.0"));
+            QVERIFY(!release.value(QStringLiteral("asset_url")).toString().isEmpty());
+            QVERIFY(!release.value(QStringLiteral("digest")).toString().isEmpty());
 
-        const QString path = Backend::downloadUpdate(
-            release.value(QStringLiteral("asset_url")).toString(),
-            release.value(QStringLiteral("digest")).toString()
-        );
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QCOMPARE(file.read(2), QByteArray("MZ"));
-        QVERIFY(file.size() > 100000);
-        file.close();
-        QVERIFY(QFile::remove(path));
+            const QString path = Backend::downloadUpdate(
+                release.value(QStringLiteral("asset_url")).toString(),
+                release.value(QStringLiteral("digest")).toString()
+            );
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.read(2), QByteArray("MZ"));
+            QVERIFY(file.size() > 100000);
+            file.close();
+            QVERIFY(QFile::remove(path));
+        } catch (const std::exception& error) {
+            QFAIL(qPrintable(QStringLiteral("Qt downloader smoke test failed: %1").arg(QString::fromUtf8(error.what()))));
+        } catch (...) {
+            QFAIL("Qt downloader smoke test failed with an unknown exception.");
+        }
     }
 
     void releaseDownloadSystemCurlSmoke()
@@ -137,29 +143,35 @@ private slots:
         if (!qEnvironmentVariableIsSet("GIT_UPDATER_UPDATE_SMOKE"))
             QSKIP("Release download integration test is enabled in Windows CI only.");
 
-        const QVariantMap release = Backend::checkLatestRelease(QStringLiteral("0.0.0"));
-        QVERIFY(!release.value(QStringLiteral("asset_url")).toString().isEmpty());
-        QVERIFY(!release.value(QStringLiteral("digest")).toString().isEmpty());
-
-        qputenv("GIT_UPDATER_FORCE_CURL", "1");
-        QString path;
         try {
-            path = Backend::downloadUpdate(
-                release.value(QStringLiteral("asset_url")).toString(),
-                release.value(QStringLiteral("digest")).toString()
-            );
-        } catch (...) {
-            qunsetenv("GIT_UPDATER_FORCE_CURL");
-            throw;
-        }
-        qunsetenv("GIT_UPDATER_FORCE_CURL");
+            const QVariantMap release = Backend::checkLatestRelease(QStringLiteral("0.0.0"));
+            QVERIFY(!release.value(QStringLiteral("asset_url")).toString().isEmpty());
+            QVERIFY(!release.value(QStringLiteral("digest")).toString().isEmpty());
 
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QCOMPARE(file.read(2), QByteArray("MZ"));
-        QVERIFY(file.size() > 100000);
-        file.close();
-        QVERIFY(QFile::remove(path));
+            qputenv("GIT_UPDATER_FORCE_CURL", "1");
+            QString path;
+            try {
+                path = Backend::downloadUpdate(
+                    release.value(QStringLiteral("asset_url")).toString(),
+                    release.value(QStringLiteral("digest")).toString()
+                );
+            } catch (...) {
+                qunsetenv("GIT_UPDATER_FORCE_CURL");
+                throw;
+            }
+            qunsetenv("GIT_UPDATER_FORCE_CURL");
+
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.read(2), QByteArray("MZ"));
+            QVERIFY(file.size() > 100000);
+            file.close();
+            QVERIFY(QFile::remove(path));
+        } catch (const std::exception& error) {
+            QFAIL(qPrintable(QStringLiteral("System curl smoke test failed: %1").arg(QString::fromUtf8(error.what()))));
+        } catch (...) {
+            QFAIL("System curl smoke test failed with an unknown exception.");
+        }
     }
 
     void gameLaunchArguments()
