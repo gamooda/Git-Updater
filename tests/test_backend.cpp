@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <QFile>
 #include <stdexcept>
 
 #include "backend.h"
@@ -107,6 +108,58 @@ private slots:
             Backend::trackedRemotePaths(QStringLiteral("addons/ash"), {QStringLiteral("../outside.lua")}),
             std::runtime_error
         );
+    }
+
+
+    void releaseDownloadSmoke()
+    {
+        if (!qEnvironmentVariableIsSet("GIT_UPDATER_UPDATE_SMOKE"))
+            QSKIP("Release download integration test is enabled in Windows CI only.");
+
+        const QVariantMap release = Backend::checkLatestRelease(QStringLiteral("0.0.0"));
+        QVERIFY(!release.value(QStringLiteral("asset_url")).toString().isEmpty());
+        QVERIFY(!release.value(QStringLiteral("digest")).toString().isEmpty());
+
+        const QString path = Backend::downloadUpdate(
+            release.value(QStringLiteral("asset_url")).toString(),
+            release.value(QStringLiteral("digest")).toString()
+        );
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.read(2), QByteArray("MZ"));
+        QVERIFY(file.size() > 100000);
+        file.close();
+        QVERIFY(QFile::remove(path));
+    }
+
+    void releaseDownloadSystemCurlSmoke()
+    {
+        if (!qEnvironmentVariableIsSet("GIT_UPDATER_UPDATE_SMOKE"))
+            QSKIP("Release download integration test is enabled in Windows CI only.");
+
+        const QVariantMap release = Backend::checkLatestRelease(QStringLiteral("0.0.0"));
+        QVERIFY(!release.value(QStringLiteral("asset_url")).toString().isEmpty());
+        QVERIFY(!release.value(QStringLiteral("digest")).toString().isEmpty());
+
+        qputenv("GIT_UPDATER_FORCE_CURL", "1");
+        QString path;
+        try {
+            path = Backend::downloadUpdate(
+                release.value(QStringLiteral("asset_url")).toString(),
+                release.value(QStringLiteral("digest")).toString()
+            );
+        } catch (...) {
+            qunsetenv("GIT_UPDATER_FORCE_CURL");
+            throw;
+        }
+        qunsetenv("GIT_UPDATER_FORCE_CURL");
+
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.read(2), QByteArray("MZ"));
+        QVERIFY(file.size() > 100000);
+        file.close();
+        QVERIFY(QFile::remove(path));
     }
 
     void gameLaunchArguments()
