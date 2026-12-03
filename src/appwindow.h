@@ -73,6 +73,7 @@ private:
     QFrame* makePanel(const QString& objectName = QStringLiteral("panel"));
     void runAsync(Task task, Success success, Failure failure = {});
     void initializeAuth();
+    void updateWelcomeFlow();
     void startLogin();
     void readLoginOutput();
     void checkLoginStatus();
@@ -193,7 +194,10 @@ private:
     QLabel* mainStatus_ = nullptr;
 
     QFrame* welcomeOverlay_ = nullptr;
+    QLabel* welcomeTitle_ = nullptr;
     QLabel* welcomeStatus_ = nullptr;
+    QPushButton* welcomeAddonsButton_ = nullptr;
+    QPushButton* welcomeLoginButton_ = nullptr;
     QFrame* loadingOverlay_ = nullptr;
     QFrame* modalOverlay_ = nullptr;
     QLabel* loadingDetail_ = nullptr;

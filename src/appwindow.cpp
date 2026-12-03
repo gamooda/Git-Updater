@@ -60,6 +60,7 @@
 #include <QWidget>
 #include <QTimer>
 #include <QUrl>
+#include <QtMath>
 #include <QRegularExpression>
 #include <QFile>
 #include <QIcon>
@@ -122,6 +123,62 @@ void appendAuthLog(const QString& message)
     AuthLog::write(message);
 }
 
+bool isCustomMaximized(const QWidget* window)
+{
+    return window && window->property("gitUpdaterMaximized").toBool();
+}
+
+void updateMaximizeButtonIcon(QWidget* window)
+{
+    if (!window)
+        return;
+    auto* button = window->findChild<QPushButton*>(QStringLiteral("maximizeButton"));
+    if (!button)
+        return;
+    const QString iconName = isCustomMaximized(window) ? QStringLiteral("restore") : QStringLiteral("maximize");
+    button->setIcon(IconFactory::icon(iconName, QColor("#8b949e"), 14));
+}
+
+void toggleCustomMaximized(QWidget* window)
+{
+    if (!window)
+        return;
+    if (isCustomMaximized(window)) {
+        QRect normal = window->property("gitUpdaterNormalGeometry").toRect();
+        QScreen* screen = normal.isValid() ? QGuiApplication::screenAt(normal.center())
+                                           : QGuiApplication::screenAt(window->frameGeometry().center());
+        if (!screen)
+            screen = QGuiApplication::primaryScreen();
+        window->setProperty("gitUpdaterMaximized", false);
+        if (screen) {
+            const QRect available = screen->availableGeometry();
+            if (!normal.isValid()) {
+                const QSize size(qMin(1140, qMax(360, available.width() - 40)),
+                                 qMin(760, qMax(420, available.height() - 60)));
+                normal = QRect(QPoint(), size);
+                normal.moveCenter(available.center());
+            }
+            normal.setWidth(qMin(normal.width(), available.width()));
+            normal.setHeight(qMin(normal.height(), available.height()));
+            normal.moveLeft(qBound(available.left(), normal.left(), available.right() - normal.width() + 1));
+            normal.moveTop(qBound(available.top(), normal.top(), available.bottom() - normal.height() + 1));
+            window->setGeometry(normal);
+        } else if (normal.isValid()) {
+            window->setGeometry(normal);
+        }
+    } else {
+        QScreen* screen = QGuiApplication::screenAt(window->frameGeometry().center());
+        if (!screen)
+            screen = QGuiApplication::primaryScreen();
+        if (!screen)
+            return;
+        window->setProperty("gitUpdaterNormalGeometry", window->geometry());
+        window->setProperty("gitUpdaterMaximized", true);
+        window->setGeometry(screen->availableGeometry());
+    }
+    updateMaximizeButtonIcon(window);
+}
+
 QString formatSize(qint64 bytes)
 {
     if (bytes < 1024)
@@ -171,7 +228,11 @@ protected:
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::LeftButton && window()) {
-            dragOffset_ = event->globalPosition().toPoint() - window()->frameGeometry().topLeft();
+            dragStartGlobal_ = event->globalPosition().toPoint();
+            dragOffset_ = dragStartGlobal_ - window()->frameGeometry().topLeft();
+            dragStartX_ = event->position().x();
+            dragStartY_ = event->position().y();
+            restoreOnDrag_ = isCustomMaximized(window());
             dragging_ = true;
             event->accept();
             return;
@@ -181,10 +242,32 @@ protected:
 
     void mouseMoveEvent(QMouseEvent* event) override
     {
-        if (dragging_ && window() && (event->buttons() & Qt::LeftButton) && !window()->isMaximized()) {
-            window()->move(event->globalPosition().toPoint() - dragOffset_);
-            event->accept();
-            return;
+        if (dragging_ && window() && (event->buttons() & Qt::LeftButton)) {
+            const QPoint global = event->globalPosition().toPoint();
+            if (restoreOnDrag_) {
+                if ((global - dragStartGlobal_).manhattanLength() < QApplication::startDragDistance()) {
+                    event->accept();
+                    return;
+                }
+                QRect normal = window()->property("gitUpdaterNormalGeometry").toRect();
+                if (!normal.isValid())
+                    normal = QRect(QPoint(), QSize(1140, 760));
+                const qreal ratio = width() > 0 ? qBound<qreal>(0.0, dragStartX_ / width(), 1.0) : 0.5;
+                const int verticalOffset = qRound(qBound<qreal>(0.0, dragStartY_, 23.0));
+                normal.moveTopLeft(QPoint(global.x() - qRound(ratio * normal.width()), global.y() - verticalOffset));
+                window()->setProperty("gitUpdaterMaximized", false);
+                window()->setGeometry(normal);
+                dragOffset_ = global - window()->frameGeometry().topLeft();
+                restoreOnDrag_ = false;
+                updateMaximizeButtonIcon(window());
+                event->accept();
+                return;
+            }
+            if (!isCustomMaximized(window())) {
+                window()->move(global - dragOffset_);
+                event->accept();
+                return;
+            }
         }
         QFrame::mouseMoveEvent(event);
     }
@@ -192,16 +275,14 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override
     {
         dragging_ = false;
+        restoreOnDrag_ = false;
         QFrame::mouseReleaseEvent(event);
     }
 
     void mouseDoubleClickEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::LeftButton && window()) {
-            if (window()->isMaximized())
-                window()->showNormal();
-            else
-                window()->showMaximized();
+            toggleCustomMaximized(window());
             event->accept();
             return;
         }
@@ -210,7 +291,11 @@ protected:
 
 private:
     QPoint dragOffset_;
+    QPoint dragStartGlobal_;
+    qreal dragStartX_ = 0.0;
+    qreal dragStartY_ = 0.0;
     bool dragging_ = false;
+    bool restoreOnDrag_ = false;
 };
 
 }
@@ -387,7 +472,7 @@ QWidget* AppWindow::buildSidebar()
     accountText->addWidget(sidebarAccountDetail_);
     accountRow->addLayout(accountText, 1);
     layout->addWidget(account);
-    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.9"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
+    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.10"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
     return sidebar;
 }
 
@@ -735,8 +820,7 @@ QWidget* AppWindow::buildSettingsPage()
             settingsAccount_->setText(QStringLiteral("Не подключён"));
             settingsLoginButton_->setEnabled(true);
             settingsLogoutButton_->setEnabled(false);
-            welcomeOverlay_->show();
-            welcomeOverlay_->raise();
+            updateWelcomeFlow();
             showNotice(QStringLiteral("GitHub отключён"), QStringLiteral("Сеанс завершён. Локальные настройки и отслеживаемые папки сохранены."));
         }, QStringLiteral("Отключить"));
     });
@@ -750,7 +834,7 @@ QWidget* AppWindow::buildSettingsPage()
     updateBox->setContentsMargins(15, 14, 15, 14);
     updateBox->setSpacing(9);
     updateBox->addWidget(makeLabel(QStringLiteral("ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ"), QStringLiteral("sectionTitle")));
-    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.9"), QStringLiteral("pageSubtitle"));
+    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.10"), QStringLiteral("pageSubtitle"));
     updateBox->addWidget(updateVersionLabel_);
     updateStatusLabel_ = makeLabel(QStringLiteral("Проверяй обновления GitHub одной кнопкой."), QStringLiteral("muted"), true);
     updateBox->addWidget(updateStatusLabel_);
@@ -807,10 +891,7 @@ void AppWindow::buildUi()
     maximizeButton_ = makeButton({}, QStringLiteral("windowControl"), QStringLiteral("maximize"), QColor("#8b949e"), 14);
     maximizeButton_->setFixedSize(31, 29);
     connect(maximizeButton_, &QPushButton::clicked, this, [this]() {
-        if (isMaximized())
-            showNormal();
-        else
-            showMaximized();
+        toggleCustomMaximized(this);
     });
     titleRow->addWidget(maximizeButton_);
     closeButton_ = makeButton({}, QStringLiteral("windowClose"), QStringLiteral("close"), QColor("#8b949e"), 15);
@@ -844,19 +925,20 @@ void AppWindow::buildUi()
     auto* welcomeBox = new QVBoxLayout(welcomeCard);
     welcomeBox->setContentsMargins(26, 24, 26, 24);
     welcomeBox->setSpacing(13);
-    auto* welcomeTitle = makeLabel(QStringLiteral("Добро пожаловать в Git-Updater"), QStringLiteral("welcomeTitle"));
-    welcomeTitle->setAlignment(Qt::AlignCenter);
-    welcomeBox->addWidget(welcomeTitle);
+    welcomeTitle_ = makeLabel(QStringLiteral("Добро пожаловать в Git-Updater"), QStringLiteral("welcomeTitle"));
+    welcomeTitle_->setAlignment(Qt::AlignCenter);
+    welcomeBox->addWidget(welcomeTitle_);
     welcomeStatus_ = makeLabel(QStringLiteral("Подключи GitHub, чтобы открыть рабочее пространство."), QStringLiteral("welcomeText"), true);
     welcomeStatus_->setAlignment(Qt::AlignCenter);
     welcomeBox->addWidget(welcomeStatus_);
     auto* welcomeButtons = new QHBoxLayout;
-    auto* path = makeButton(QStringLiteral("Папка загрузок"), QStringLiteral("softButton"), QStringLiteral("folder"), QColor("#c9d1d9"), 15);
-    connect(path, &QPushButton::clicked, this, &AppWindow::chooseDownloadFolder);
-    welcomeButtons->addWidget(path);
-    auto* login = makeButton(QStringLiteral("Подключить GitHub"), QStringLiteral("primaryButton"), QStringLiteral("github"), Qt::white, 15);
-    connect(login, &QPushButton::clicked, this, &AppWindow::startLogin);
-    welcomeButtons->addWidget(login);
+    welcomeButtons->setSpacing(10);
+    welcomeAddonsButton_ = makeButton(QStringLiteral("Выбрать папку addons"), QStringLiteral("softButton"), QStringLiteral("folder"), QColor("#c9d1d9"), 15);
+    connect(welcomeAddonsButton_, &QPushButton::clicked, this, &AppWindow::chooseGmodFolder);
+    welcomeButtons->addWidget(welcomeAddonsButton_);
+    welcomeLoginButton_ = makeButton(QStringLiteral("Подключить GitHub"), QStringLiteral("primaryButton"), QStringLiteral("github"), Qt::white, 15);
+    connect(welcomeLoginButton_, &QPushButton::clicked, this, &AppWindow::startLogin);
+    welcomeButtons->addWidget(welcomeLoginButton_);
     welcomeBox->addLayout(welcomeButtons);
     welcomeLayout->addWidget(welcomeCard, 0, Qt::AlignHCenter);
     welcomeLayout->addStretch(1);
@@ -1015,10 +1097,69 @@ void AppWindow::syncOverlays()
 {
     if (!shell_)
         return;
-    const QRect rect = shell_->rect();
+    const QRect rect = contentArea_ ? contentArea_->geometry() : shell_->rect();
     if (welcomeOverlay_) welcomeOverlay_->setGeometry(rect);
     if (loadingOverlay_) loadingOverlay_->setGeometry(rect);
     if (modalOverlay_) modalOverlay_->setGeometry(rect);
+}
+
+void AppWindow::updateWelcomeFlow()
+{
+    if (!welcomeOverlay_ || !welcomeStatus_ || !welcomeTitle_)
+        return;
+
+    const bool authenticated = !token_.trimmed().isEmpty()
+        && !user_.value(QStringLiteral("login")).toString().trimmed().isEmpty();
+    const bool folderReady = !addonsPath_.trimmed().isEmpty()
+        && QFileInfo(addonsPath_).isDir()
+        && QFileInfo(gameExecutable_).isFile();
+
+    if (welcomeLoginButton_) {
+        welcomeLoginButton_->setVisible(!authenticated);
+        welcomeLoginButton_->setObjectName(authenticated ? QStringLiteral("softButton") : QStringLiteral("primaryButton"));
+        welcomeLoginButton_->style()->unpolish(welcomeLoginButton_);
+        welcomeLoginButton_->style()->polish(welcomeLoginButton_);
+    }
+    if (welcomeAddonsButton_) {
+        welcomeAddonsButton_->setVisible(!folderReady);
+        welcomeAddonsButton_->setObjectName(authenticated ? QStringLiteral("primaryButton") : QStringLiteral("softButton"));
+        welcomeAddonsButton_->style()->unpolish(welcomeAddonsButton_);
+        welcomeAddonsButton_->style()->polish(welcomeAddonsButton_);
+    }
+
+    if (!authenticated) {
+        welcomeTitle_->setText(QStringLiteral("Подключение GitHub"));
+        welcomeStatus_->setText(QStringLiteral("Подключи аккаунт GitHub. Официальный GitHub CLI установится автоматически при первом входе."));
+    } else if (!folderReady) {
+        welcomeTitle_->setText(QStringLiteral("Почти готово"));
+        QString detail;
+        if (addonsPath_.trimmed().isEmpty()) {
+            detail = QStringLiteral("GitHub подключён. Теперь выбери именно папку GarrysMod/garrysmod/addons. Основное меню откроется после проверки установки игры.");
+        } else if (gameInstallStatus_ && gameInstallStatus_->text().startsWith(QStringLiteral("Проверяю"))) {
+            detail = QStringLiteral("Проверяю выбранную папку и ищу исполняемый файл Garry's Mod...");
+        } else {
+            const QString error = gameInstallStatus_ ? gameInstallStatus_->text() : QString();
+            detail = QStringLiteral("Не удалось подтвердить папку addons. Выбери папку GarrysMod/garrysmod/addons из установленной игры. %1").arg(error);
+        }
+        welcomeStatus_->setText(detail);
+    } else {
+        welcomeOverlay_->hide();
+        if (!tutorialSeen_) {
+            tutorialSeen_ = true;
+            settings_.setValue(QStringLiteral("tutorial_seen"), true);
+            QTimer::singleShot(350, this, [this]() {
+                if (!welcomeOverlay_ || !welcomeOverlay_->isVisible())
+                    showModal(QStringLiteral("Работа с Git-Updater"),
+                              QStringLiteral("1. Выбери репозиторий. 2. Отметь отдельные файлы или папку. 3. Скачай выбранное. Папки можно закрепить для автоматической проверки изменений."),
+                              {{QStringLiteral("Пропустить"), [this]() { hideModal(); }},
+                               {QStringLiteral("Понятно"), [this]() { hideModal(); }}});
+            });
+        }
+        return;
+    }
+
+    welcomeOverlay_->show();
+    welcomeOverlay_->raise();
 }
 
 void AppWindow::showEvent(QShowEvent* event)
@@ -1044,10 +1185,8 @@ void AppWindow::resizeEvent(QResizeEvent* event)
 void AppWindow::changeEvent(QEvent* event)
 {
     QMainWindow::changeEvent(event);
-    if (event->type() == QEvent::WindowStateChange && maximizeButton_) {
-        const QString iconName = isMaximized() ? QStringLiteral("restore") : QStringLiteral("maximize");
-        maximizeButton_->setIcon(IconFactory::icon(iconName, QColor("#8b949e"), 14));
-    }
+    if (event->type() == QEvent::WindowStateChange && maximizeButton_)
+        updateMaximizeButtonIcon(this);
 }
 
 void AppWindow::closeEvent(QCloseEvent* event)
@@ -1107,8 +1246,7 @@ void AppWindow::initializeAuth()
     if (!Backend::githubCliAvailable()) {
         setStatus(false, QStringLiteral("Не подключён"));
         welcomeStatus_->setText(QStringLiteral("GitHub CLI будет загружен автоматически после нажатия «Подключить GitHub»."));
-        welcomeOverlay_->show();
-        welcomeOverlay_->raise();
+        updateWelcomeFlow();
         return;
     }
     setStatus(false, QStringLiteral("Проверка GitHub..."));
@@ -1134,8 +1272,7 @@ void AppWindow::initializeAuth()
         setLoading(false);
         setStatus(false, QStringLiteral("Не подключён"));
         welcomeStatus_->setText(QStringLiteral("Требуется вход в GitHub. %1").arg(error));
-        welcomeOverlay_->show();
-        welcomeOverlay_->raise();
+        updateWelcomeFlow();
     });
 }
 
@@ -1480,8 +1617,7 @@ void AppWindow::cancelLogin()
     hideModal();
     setStatus(false);
     welcomeStatus_->setText(QStringLiteral("Подключение не завершено. Войди в GitHub, чтобы открыть рабочее пространство."));
-    welcomeOverlay_->show();
-    welcomeOverlay_->raise();
+    updateWelcomeFlow();
 }
 
 void AppWindow::loadProfile()
@@ -1524,7 +1660,7 @@ void AppWindow::loadProfile()
         populateRepositories();
         trackerTimer_.start();
         QTimer::singleShot(7000, this, &AppWindow::checkTrackedUpdates);
-        welcomeOverlay_->hide();
+        updateWelcomeFlow();
         if (mainStatus_)
             mainStatus_->setText(QStringLiteral("GitHub: %1 · Репозиториев: %2").arg(username).arg(repositories_.size()));
 
@@ -1539,24 +1675,15 @@ void AppWindow::loadProfile()
             });
         }
 
-        if (!tutorialSeen_) {
-            tutorialSeen_ = true;
-            settings_.setValue(QStringLiteral("tutorial_seen"), true);
-            QTimer::singleShot(350, this, [this]() {
-                showModal(QStringLiteral("Работа с Git-Updater"),
-                          QStringLiteral("1. Выбери репозиторий. 2. Отметь отдельные файлы или папку. 3. Скачай выбранное. Папки можно закрепить для автоматической проверки изменений."),
-                          {{QStringLiteral("Пропустить"), [this]() { hideModal(); }},
-                           {QStringLiteral("Понятно"), [this]() { hideModal(); }}});
-            });
-        }
+
     }, [this](const QString& message) {
         appendAuthLog(QStringLiteral("loadProfile failed: %1").arg(message));
         token_.clear();
         user_ = {};
         setStatus(false, QStringLiteral("Не подключён"));
         welcomeStatus_->setText(QStringLiteral("Не удалось загрузить профиль GitHub: %1").arg(message));
-        welcomeOverlay_->show();
-        welcomeOverlay_->raise();
+        updateWelcomeFlow();
+        welcomeStatus_->setText(QStringLiteral("Не удалось загрузить профиль GitHub: %1").arg(message));
         if (mainStatus_)
             mainStatus_->setText(QStringLiteral("GitHub не подключён · %1").arg(message));
     });
@@ -2449,7 +2576,7 @@ void AppWindow::setDownloadFolder(const QString& path)
 void AppWindow::chooseGmodFolder()
 {
     const QString selected = QFileDialog::getExistingDirectory(this, QStringLiteral("Выбери папку garrysmod/addons"),
-                                                                addonsPath_.isEmpty() ? downloadPath_ : addonsPath_,
+                                                                addonsPath_.isEmpty() ? QDir::homePath() : addonsPath_,
                                                                 QFileDialog::ShowDirsOnly);
     if (selected.isEmpty())
         return;
@@ -2472,10 +2599,12 @@ void AppWindow::refreshGmodInstallation()
         gameInstallStatus_->setText(QStringLiteral("Папка игры не выбрана."));
         applyGmodMaps({});
         gameLaunchButton_->setEnabled(false);
+        updateWelcomeFlow();
         return;
     }
     gameInstallStatus_->setText(QStringLiteral("Проверяю установку и ищу карты..."));
     gameLaunchButton_->setEnabled(false);
+    updateWelcomeFlow();
     const QString path = addonsPath_;
     runAsync([path]() {
         const auto installation = GameManager::findInstallation(path);
@@ -2499,6 +2628,7 @@ void AppWindow::refreshGmodInstallation()
         gameStatus_->setText(error);
         gameLaunchButton_->setEnabled(false);
         applyGmodMaps({});
+        updateWelcomeFlow();
     });
 }
 
@@ -2513,6 +2643,7 @@ void AppWindow::applyGmodInstallation(const QVariantMap& result)
         setGmodRunning();
     else
         setGmodIdle(QStringLiteral("Установка найдена. Готов к запуску."));
+    updateWelcomeFlow();
 }
 
 void AppWindow::applyGmodMaps(const QStringList& maps)
@@ -2697,7 +2828,7 @@ void AppWindow::checkForUpdates()
     updateCheckButton_->setEnabled(false);
     updateActionButton_->setEnabled(false);
     runAsync([]() {
-        return Backend::checkLatestRelease(QStringLiteral("0.4.9"));
+        return Backend::checkLatestRelease(QStringLiteral("0.4.10"));
     }, [this](const QVariantMap& result) {
         updateCheckFinished(result);
     }, [this](const QString& error) {
@@ -2726,7 +2857,7 @@ void AppWindow::updateCheckFinished(const QVariantMap& result)
         updateTitleButton_->show();
     } else {
         updatePhase_ = QStringLiteral("up_to_date");
-        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.9."));
+        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.10."));
         updateDetailLabel_->setText(result.value(QStringLiteral("release_url")).toString());
         updateActionButton_->setText(QStringLiteral("Нет обновлений"));
         updateActionButton_->setEnabled(false);
