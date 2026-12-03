@@ -1984,7 +1984,7 @@ void AppWindow::populateTree()
             parent = item;
         }
     }
-    tree_->expandToDepth(1);
+    tree_->collapseAll();
     treeUpdating_ = false;
 }
 
