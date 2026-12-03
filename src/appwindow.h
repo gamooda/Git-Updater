@@ -33,6 +33,8 @@ class QCompleter;
 class QVBoxLayout;
 class QHBoxLayout;
 class QTimerEvent;
+class QShowEvent;
+class QEvent;
 
 class AppWindow final : public QMainWindow
 {
@@ -43,7 +45,9 @@ public:
     ~AppWindow() override;
 
 protected:
+    void showEvent(QShowEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -168,6 +172,8 @@ private:
     bool gamePollInProgress_ = false;
     int gameRequestId_ = 0;
     bool tutorialSeen_ = false;
+    bool initialPlacementDone_ = false;
+    bool githubCliPreparing_ = false;
 
     QFrame* shell_ = nullptr;
     QFrame* titleBar_ = nullptr;
