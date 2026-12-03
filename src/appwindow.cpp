@@ -702,8 +702,9 @@ QWidget* AppWindow::buildRepositoryPage()
     repositoryList_->setSelectionMode(QAbstractItemView::SingleSelection);
     repositoryList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     repositoryList_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    repositoryList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    repositoryList_->setTextElideMode(Qt::ElideRight);
     repositoryList_->verticalScrollBar()->setSingleStep(20);
-    repositoryList_->horizontalScrollBar()->setSingleStep(24);
     connect(repositoryList_, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0 || row >= repositories_.size())
             return;
@@ -756,13 +757,15 @@ QWidget* AppWindow::buildRepositoryPage()
     tree_ = new QTreeWidget;
     tree_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     tree_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    tree_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    tree_->setTextElideMode(Qt::ElideRight);
     tree_->verticalScrollBar()->setSingleStep(20);
-    tree_->horizontalScrollBar()->setSingleStep(24);
     tree_->setColumnCount(3);
     tree_->setHeaderLabels({QStringLiteral("ФАЙЛЫ И ПАПКИ"), QStringLiteral("ТИП"), QStringLiteral("РАЗМЕР")});
-    tree_->setColumnWidth(0, 420);
-    tree_->setColumnWidth(1, 75);
-    tree_->setColumnWidth(2, 75);
+    tree_->header()->setStretchLastSection(false);
+    tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    tree_->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     tree_->setAlternatingRowColors(true);
     tree_->setUniformRowHeights(true);
     connect(tree_, &QTreeWidget::itemChanged, this, &AppWindow::onTreeItemChanged);
