@@ -910,7 +910,6 @@ QString downloadUpdate(const QString& assetUrl, const QString& expectedDigest, P
 
     if (bytes.size() < 2 || bytes.left(2) != "MZ") {
         bytes.clear();
-        QString curlFailure;
         QString curl = QStandardPaths::findExecutable(QStringLiteral("curl.exe"));
         if (curl.isEmpty())
             curl = QStandardPaths::findExecutable(QStringLiteral("curl"));
@@ -1147,7 +1146,6 @@ bool launchUpdate(const QString& downloadedFile, QString* error)
     QFile::remove(source);
     return true;
 #endif
-}
-}
 
 }
+
