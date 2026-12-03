@@ -1313,12 +1313,13 @@ void AppWindow::readLoginOutput()
     const QByteArray data = loginProcess_.readAllStandardOutput();
     if (data.isEmpty())
         return;
-    appendAuthLog(QStringLiteral("GitHub CLI output chunk: bytes=%1 | text=%2")
-                      .arg(data.size())
-                      .arg(QString::fromUtf8(data).trimmed()));
     loginOutput_ += QString::fromUtf8(data);
     QString visibleOutput = loginOutput_;
     visibleOutput.remove(QRegularExpression(QStringLiteral("\\x1B\\[[0-?]*[ -/]*[@-~]")));
+    appendAuthLog(QStringLiteral("GitHub CLI accumulated output: newBytes=%1 | totalChars=%2 | text=%3")
+                      .arg(data.size())
+                      .arg(visibleOutput.size())
+                      .arg(visibleOutput.trimmed()));
 
     static const QRegularExpression codePattern(QStringLiteral("\\b[A-Z0-9]{4}-[A-Z0-9]{4}\\b"), QRegularExpression::CaseInsensitiveOption);
     const auto match = codePattern.match(visibleOutput);
