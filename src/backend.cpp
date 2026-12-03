@@ -426,7 +426,7 @@ bool githubCliAvailable()
 QString ensureGitHubCli()
 {
     AuthLog::write(QStringLiteral("ensureGitHubCli: checking cached GitHub CLI."));
-    const bool forceDownload = qEnvironmentVariableIsSet(QStringLiteral("GIT_UPDATER_FORCE_CLI_INSTALL"));
+    const bool forceDownload = qEnvironmentVariableIsSet("GIT_UPDATER_FORCE_CLI_INSTALL");
     const QString existing = forceDownload ? QString() : githubCliPath();
     if (!existing.isEmpty()) {
         AuthLog::write(QStringLiteral("ensureGitHubCli: cached CLI found at %1.").arg(existing));
