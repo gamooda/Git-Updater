@@ -42,18 +42,20 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:QT_ROOT_DIR/bin;$env:PATH"
-          $env:GIT_UPDATER_UPDATE_SMOKE = "1"
-          $env:GIT_UPDATER_CLI_SMOKE = "1"
           $testExe = (Resolve-Path "build/Release/Git-Updater-Tests.exe").Path
-          $testStdout = Join-Path $env:RUNNER_TEMP "Git-Updater-tests.stdout.log"
-          $testStderr = Join-Path $env:RUNNER_TEMP "Git-Updater-tests.stderr.log"
-          $testProcess = Start-Process -FilePath $testExe -ArgumentList "-v2" -NoNewWindow -Wait -PassThru -RedirectStandardOutput $testStdout -RedirectStandardError $testStderr
-          $testExitCode = $testProcess.ExitCode
-          Write-Host "Git-Updater test process exit code: $testExitCode"
-          if (Test-Path $testStdout) { Get-Content $testStdout | ForEach-Object { Write-Host $_ } }
-          if (Test-Path $testStderr) { Get-Content $testStderr | ForEach-Object { Write-Host $_ } }
-          if ($testExitCode -ne 0) { throw "Git-Updater C++ tests failed with exit code $testExitCode." }
+          $cliTestReport = Join-Path $env:RUNNER_TEMP "Git-Updater-cli-test.txt"
+          $env:GIT_UPDATER_CLI_SMOKE = "1"
+          $cliTestProcess = Start-Process -FilePath $testExe -ArgumentList @("githubCliInstallSmoke", "-v2", "-o", "$cliTestReport,txt") -NoNewWindow -Wait -PassThru
+          Write-Host "GitHub CLI smoke test exit code: $($cliTestProcess.ExitCode)"
+          if (Test-Path $cliTestReport) { Get-Content $cliTestReport | ForEach-Object { Write-Host $_ } }
+          if ($cliTestProcess.ExitCode -ne 0) { throw "GitHub CLI installation smoke test failed with exit code $($cliTestProcess.ExitCode)." }
           Remove-Item Env:GIT_UPDATER_CLI_SMOKE
+          $env:GIT_UPDATER_UPDATE_SMOKE = "1"
+          $allTestReport = Join-Path $env:RUNNER_TEMP "Git-Updater-all-tests.txt"
+          $allTestProcess = Start-Process -FilePath $testExe -ArgumentList @("-v2", "-o", "$allTestReport,txt") -NoNewWindow -Wait -PassThru
+          Write-Host "Git-Updater full test suite exit code: $($allTestProcess.ExitCode)"
+          if (Test-Path $allTestReport) { Get-Content $allTestReport | ForEach-Object { Write-Host $_ } }
+          if ($allTestProcess.ExitCode -ne 0) { throw "Git-Updater C++ tests failed with exit code $($allTestProcess.ExitCode)." }
           ctest --test-dir build -C Release --output-on-failure
 
       - name: Deploy Qt libraries and plugins
