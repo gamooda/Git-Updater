@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
@@ -931,18 +932,46 @@ void AppWindow::buildUi()
     welcomeLayout->setContentsMargins(18, 18, 18, 18);
     welcomeLayout->setSpacing(0);
     welcomeLayout->addStretch(1);
-    auto* welcomeCard = makePanel(QStringLiteral("welcomeCard"));
-    welcomeCard->setMaximumWidth(700);
-    auto* welcomeBox = new QVBoxLayout(welcomeCard);
+    welcomeCard_ = makePanel(QStringLiteral("welcomeCard"));
+    welcomeCard_->setMaximumWidth(700);
+    auto* welcomeBox = new QVBoxLayout(welcomeCard_);
     welcomeBox->setContentsMargins(26, 24, 26, 24);
     welcomeBox->setSpacing(13);
     welcomeTitle_ = makeLabel(QStringLiteral("Добро пожаловать в Git-Updater"), QStringLiteral("welcomeTitle"));
     welcomeTitle_->setAlignment(Qt::AlignCenter);
     welcomeBox->addWidget(welcomeTitle_);
     welcomeStatus_ = makeLabel(QStringLiteral("Подключи GitHub, чтобы открыть рабочее пространство."), QStringLiteral("welcomeText"), true);
-    welcomeStatus_->setTextFormat(Qt::AutoText);
+    welcomeStatus_->setTextFormat(Qt::PlainText);
     welcomeStatus_->setAlignment(Qt::AlignCenter);
     welcomeBox->addWidget(welcomeStatus_);
+
+    welcomeSelectedPanel_ = makePanel(QStringLiteral("welcomeSelectedPanel"));
+    auto* selectedPathLayout = new QVBoxLayout(welcomeSelectedPanel_);
+    selectedPathLayout->setContentsMargins(14, 11, 14, 11);
+    selectedPathLayout->setSpacing(7);
+    welcomeSelectedCaption_ = makeLabel(QStringLiteral("✕ Сейчас выбрано:"), QStringLiteral("welcomeErrorCaption"));
+    selectedPathLayout->addWidget(welcomeSelectedCaption_);
+    welcomeSelectedPath_ = makeLabel({}, QStringLiteral("welcomeErrorPath"));
+    welcomeSelectedPath_->setTextFormat(Qt::PlainText);
+    welcomeSelectedPath_->setWordWrap(false);
+    welcomeSelectedPath_->setMinimumWidth(0);
+    welcomeSelectedPath_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    welcomeSelectedPath_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    selectedPathLayout->addWidget(welcomeSelectedPath_);
+    welcomeBox->addWidget(welcomeSelectedPanel_);
+
+    welcomeExpectedPanel_ = makePanel(QStringLiteral("welcomeExpectedPanel"));
+    auto* expectedPathLayout = new QVBoxLayout(welcomeExpectedPanel_);
+    expectedPathLayout->setContentsMargins(14, 11, 14, 11);
+    expectedPathLayout->setSpacing(7);
+    welcomeExpectedCaption_ = makeLabel(QStringLiteral("✓ Нужно указать папку addons внутри игры:"), QStringLiteral("welcomeExpectedCaption"));
+    expectedPathLayout->addWidget(welcomeExpectedCaption_);
+    welcomeExpectedPath_ = makeLabel(QStringLiteral("...\\GarrysMod\\garrysmod\\addons"), QStringLiteral("welcomeExpectedPath"));
+    welcomeExpectedPath_->setTextFormat(Qt::PlainText);
+    welcomeExpectedPath_->setWordWrap(false);
+    expectedPathLayout->addWidget(welcomeExpectedPath_);
+    welcomeBox->addWidget(welcomeExpectedPanel_);
+
     auto* welcomeButtons = new QHBoxLayout;
     welcomeButtons->setSpacing(10);
     welcomeAddonsButton_ = makeButton(QStringLiteral("Выбрать папку addons"), QStringLiteral("softButton"), QStringLiteral("folder"), QColor("#c9d1d9"), 15);
@@ -952,7 +981,9 @@ void AppWindow::buildUi()
     connect(welcomeLoginButton_, &QPushButton::clicked, this, &AppWindow::startLogin);
     welcomeButtons->addWidget(welcomeLoginButton_);
     welcomeBox->addLayout(welcomeButtons);
-    welcomeLayout->addWidget(welcomeCard, 0, Qt::AlignHCenter);
+    welcomeSelectedPanel_->hide();
+    welcomeExpectedPanel_->hide();
+    welcomeLayout->addWidget(welcomeCard_, 0, Qt::AlignHCenter);
     welcomeLayout->addStretch(1);
     welcomeOverlay_->hide();
 
@@ -1115,6 +1146,21 @@ void AppWindow::syncOverlays()
     if (modalOverlay_) modalOverlay_->setGeometry(rect);
 }
 
+void AppWindow::updateWelcomePathDisplay()
+{
+    if (!welcomeSelectedPath_ || addonsPath_.trimmed().isEmpty())
+        return;
+
+    const QString selectedPath = QDir::toNativeSeparators(
+        QDir::cleanPath(QFileInfo(addonsPath_).absoluteFilePath()));
+    const int availableWidth = welcomeSelectedPath_->contentsRect().width();
+    const int targetWidth = availableWidth > 80 ? availableWidth : 580;
+    welcomeSelectedPath_->setText(
+        QFontMetrics(welcomeSelectedPath_->font()).elidedText(
+            selectedPath, Qt::ElideMiddle, targetWidth));
+    welcomeSelectedPath_->setToolTip(selectedPath);
+}
+
 void AppWindow::updateWelcomeFlow()
 {
     if (!welcomeOverlay_ || !welcomeStatus_ || !welcomeTitle_)
@@ -1122,9 +1168,28 @@ void AppWindow::updateWelcomeFlow()
 
     const bool authenticated = !token_.trimmed().isEmpty()
         && !user_.value(QStringLiteral("login")).toString().trimmed().isEmpty();
-    const bool folderReady = !addonsPath_.trimmed().isEmpty()
+    const bool pathSelected = !addonsPath_.trimmed().isEmpty();
+    const bool folderReady = pathSelected
         && QFileInfo(addonsPath_).isDir()
         && QFileInfo(gameExecutable_).isFile();
+    const bool checkingFolder = pathSelected && gameInstallStatus_
+        && gameInstallStatus_->text().startsWith(QStringLiteral("Проверяю"));
+    const bool invalidFolder = authenticated && pathSelected && !folderReady && !checkingFolder;
+
+    if (welcomeCard_) {
+        welcomeCard_->setProperty("warning", authenticated && !folderReady);
+        welcomeCard_->style()->unpolish(welcomeCard_);
+        welcomeCard_->style()->polish(welcomeCard_);
+    }
+    if (welcomeTitle_) {
+        welcomeTitle_->setProperty("warning", invalidFolder);
+        welcomeTitle_->style()->unpolish(welcomeTitle_);
+        welcomeTitle_->style()->polish(welcomeTitle_);
+    }
+    if (welcomeSelectedPanel_)
+        welcomeSelectedPanel_->setVisible(authenticated && pathSelected && !folderReady);
+    if (welcomeExpectedPanel_)
+        welcomeExpectedPanel_->setVisible(authenticated && !folderReady);
 
     if (welcomeLoginButton_) {
         welcomeLoginButton_->setVisible(!authenticated);
@@ -1133,47 +1198,37 @@ void AppWindow::updateWelcomeFlow()
         welcomeLoginButton_->style()->polish(welcomeLoginButton_);
     }
     if (welcomeAddonsButton_) {
-        welcomeAddonsButton_->setVisible(!folderReady);
+        welcomeAddonsButton_->setVisible(!folderReady && authenticated);
         welcomeAddonsButton_->setObjectName(authenticated ? QStringLiteral("primaryButton") : QStringLiteral("softButton"));
         welcomeAddonsButton_->style()->unpolish(welcomeAddonsButton_);
         welcomeAddonsButton_->style()->polish(welcomeAddonsButton_);
+        welcomeAddonsButton_->setText(QStringLiteral("Выбрать папку addons"));
     }
 
     if (!authenticated) {
         welcomeTitle_->setText(QStringLiteral("Подключение GitHub"));
         welcomeStatus_->setText(QStringLiteral("Подключи аккаунт GitHub. Официальный GitHub CLI установится автоматически при первом входе."));
+        welcomeStatus_->setObjectName(QStringLiteral("welcomeText"));
     } else if (!folderReady) {
-        welcomeTitle_->setText(QStringLiteral("Почти готово"));
-        QString detail;
-        if (addonsPath_.trimmed().isEmpty()) {
-            detail = QStringLiteral("GitHub подключён. Выбери конечную папку: GarrysMod/garrysmod/<span style='color:#7ee787;font-weight:850;'>addons</span>. Выбирай именно addons, а не родительскую папку.");
+        if (!pathSelected) {
+            welcomeTitle_->setText(QStringLiteral("Выберите папку addons"));
+            welcomeStatus_->setText(QStringLiteral("GitHub подключён. Для продолжения укажи конечную папку addons установленной игры."));
+            welcomeStatus_->setObjectName(QStringLiteral("welcomeText"));
+        } else if (checkingFolder) {
+            welcomeTitle_->setText(QStringLiteral("Проверяем выбранную папку"));
+            welcomeStatus_->setText(QStringLiteral("Проверяю расположение папки и ищу исполняемый файл Garry's Mod..."));
+            welcomeStatus_->setObjectName(QStringLiteral("welcomeText"));
         } else {
-            const QFileInfo selectedInfo(addonsPath_);
-            const QString selectedPath = QDir::toNativeSeparators(
-                QDir::cleanPath(selectedInfo.absoluteFilePath()));
-            QString selectedPathHtml = selectedPath.toHtmlEscaped();
-            const QString selectedFolderName = selectedInfo.fileName();
-            if (selectedFolderName.compare(QStringLiteral("addons"), Qt::CaseInsensitive) == 0) {
-                const QString escapedFolderName = selectedFolderName.toHtmlEscaped();
-                const qsizetype folderNamePosition = selectedPathHtml.lastIndexOf(escapedFolderName);
-                if (folderNamePosition >= 0) {
-                    selectedPathHtml = selectedPathHtml.left(folderNamePosition)
-                        + QStringLiteral("<span style='color:#7ee787;font-weight:850;'>%1</span>").arg(escapedFolderName);
-                }
-            }
-            const QString pathLine = QStringLiteral(
-                "<span style='color:#8b949e;font-weight:700;'>Выбранный путь · ожидается:</span> "
-                "<span style='color:#7ee787;font-weight:850;'>GarrysMod/garrysmod/addons</span><br>"
-                "<span style='font-weight:750;'>%1</span>").arg(selectedPathHtml);
-            if (gameInstallStatus_ && gameInstallStatus_->text().startsWith(QStringLiteral("Проверяю"))) {
-                detail = QStringLiteral("%1<br><br>Проверяю выбранную папку и ищу исполняемый файл Garry's Mod...").arg(pathLine);
-            } else {
-                const QString error = gameInstallStatus_ ? gameInstallStatus_->text() : QString();
-                detail = QStringLiteral("%1<br><br>Не удалось подтвердить выбранную установку. %2")
-                    .arg(pathLine, error.toHtmlEscaped());
-            }
+            welcomeTitle_->setText(QStringLiteral("Выбрана неверная папка"));
+            const QString error = gameInstallStatus_ ? gameInstallStatus_->text() : QString();
+            welcomeStatus_->setText(error.isEmpty()
+                ? QStringLiteral("Эта папка не подходит для установки Garry's Mod.")
+                : error);
+            welcomeStatus_->setObjectName(QStringLiteral("welcomeErrorStatus"));
         }
-        welcomeStatus_->setText(detail);
+
+        if (pathSelected)
+            updateWelcomePathDisplay();
     } else {
         welcomeOverlay_->hide();
         if (!tutorialSeen_) {
@@ -1211,7 +1266,10 @@ void AppWindow::resizeEvent(QResizeEvent* event)
 {
     QMainWindow::resizeEvent(event);
     syncOverlays();
-    QTimer::singleShot(0, this, [this]() { syncOverlays(); });
+    QTimer::singleShot(0, this, [this]() {
+        syncOverlays();
+        updateWelcomePathDisplay();
+    });
 }
 
 void AppWindow::changeEvent(QEvent* event)

@@ -67,6 +67,7 @@ private:
     void hideModal();
     void setLoading(bool visible, const QString& detail = {});
     void syncOverlays();
+    void updateWelcomePathDisplay();
     void navigate(int page);
     QPushButton* makeButton(const QString& text, const QString& objectName, const QString& iconName = {}, const QColor& iconColor = QColor("#c9d1d9"), int iconSize = 16);
     QLabel* makeLabel(const QString& text = {}, const QString& objectName = {}, bool wrap = false);
@@ -194,8 +195,15 @@ private:
     QLabel* mainStatus_ = nullptr;
 
     QFrame* welcomeOverlay_ = nullptr;
+    QFrame* welcomeCard_ = nullptr;
     QLabel* welcomeTitle_ = nullptr;
     QLabel* welcomeStatus_ = nullptr;
+    QFrame* welcomeSelectedPanel_ = nullptr;
+    QLabel* welcomeSelectedCaption_ = nullptr;
+    QLabel* welcomeSelectedPath_ = nullptr;
+    QFrame* welcomeExpectedPanel_ = nullptr;
+    QLabel* welcomeExpectedCaption_ = nullptr;
+    QLabel* welcomeExpectedPath_ = nullptr;
     QPushButton* welcomeAddonsButton_ = nullptr;
     QPushButton* welcomeLoginButton_ = nullptr;
     QFrame* loadingOverlay_ = nullptr;
