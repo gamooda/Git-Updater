@@ -1149,3 +1149,4 @@ bool launchUpdate(const QString& downloadedFile, QString* error)
 
 }
 
+}
