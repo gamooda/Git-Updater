@@ -482,21 +482,25 @@ QLabel#loginCode {
     letter-spacing: 3px;
 }
 QFrame#modalOverlay {
-    background: rgba(1, 4, 9, 232);
+    background-color: rgba(1, 4, 9, 232);
     border: 0;
 }
 QFrame#modalCard {
-    background: #161b22;
+    background-color: #161b22;
     border: 1px solid #3fb950;
     border-radius: 13px;
 }
 QLabel#modalTitle {
     color: #f0f6fc;
+    background: transparent;
+    padding: 2px 0;
     font-size: 19px;
     font-weight: 850;
 }
 QLabel#modalMessage {
     color: #c9d1d9;
+    background: transparent;
+    padding: 4px 3px;
     font-size: 12px;
 }
 QLabel#modalCode {
@@ -615,20 +619,29 @@ QPushButton#gameLaunchButton:disabled {
     border-color: #30363d;
 }
 QFrame#loadingOverlay {
-    background: rgba(1, 4, 9, 208);
+    background-color: rgba(1, 4, 9, 216);
     border: 0;
 }
 QFrame#loadingCard {
-    background: #161b22;
+    background-color: #161b22;
     border: 1px solid #238636;
     border-radius: 12px;
+    min-height: 178px;
 }
 QLabel#loadingTitle {
     color: #f0f6fc;
+    background: transparent;
+    padding: 3px 0;
     font-size: 15px;
     font-weight: 800;
 }
 QLabel#loadingDetail {
     color: #8b949e;
+    background: transparent;
+    padding: 5px 3px;
     font-size: 11px;
+}
+QLabel#modalStatus {
+    background: transparent;
+    padding: 4px 3px;
 }
