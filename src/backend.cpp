@@ -25,6 +25,7 @@
 
 #include <stdexcept>
 #include <algorithm>
+#include <limits>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -852,7 +853,7 @@ QString downloadUpdate(const QString& assetUrl, const QString& expectedDigest, P
 
     if (!forceCurl) {
         QNetworkAccessManager manager;
-        QNetworkRequest request(QUrl(safeUrl));
+        QNetworkRequest request{QUrl(safeUrl)};
         request.setRawHeader("User-Agent", userAgent().toUtf8());
         request.setRawHeader("Accept", "application/octet-stream");
         request.setTransferTimeout(120000);
