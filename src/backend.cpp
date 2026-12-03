@@ -31,7 +31,7 @@
 #endif
 
 #ifndef APP_VERSION
-#define APP_VERSION "0.4.2"
+#define APP_VERSION "0.4.3"
 #endif
 
 #ifndef APP_REPOSITORY
@@ -842,59 +842,156 @@ QVariantMap checkLatestRelease(const QString& currentVersion)
 QString downloadUpdate(const QString& assetUrl, const QString& expectedDigest, Progress progress)
 {
     const QString safeUrl = safeReleaseUrl(assetUrl);
-    const QUrl url(safeUrl);
-    QNetworkAccessManager manager;
-    QNetworkRequest request(url);
-    request.setRawHeader("User-Agent", userAgent().toUtf8());
-    request.setRawHeader("Accept", "application/octet-stream");
-    request.setTransferTimeout(45000);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    QNetworkReply* reply = manager.get(request);
-    QEventLoop loop;
-    QTimer timeout;
-    timeout.setSingleShot(true);
-    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
-        reply->abort();
-        loop.quit();
-    });
-    timeout.start(45500);
+    const QString expected = expectedDigest.trimmed().toLower();
+    if (expected.isEmpty())
+        throw std::runtime_error("GitHub не предоставил SHA-256 для файла обновления.");
 
     QByteArray bytes;
-    QObject::connect(reply, &QIODevice::readyRead, &loop, [&]() {
-        bytes += reply->readAll();
-        if (bytes.size() > 250 * 1024 * 1024) {
+    QString qtFailure;
+    const bool forceCurl = qEnvironmentVariableIsSet("GIT_UPDATER_FORCE_CURL");
+
+    if (!forceCurl) {
+        QNetworkAccessManager manager;
+        QNetworkRequest request(QUrl(safeUrl));
+        request.setRawHeader("User-Agent", userAgent().toUtf8());
+        request.setRawHeader("Accept", "application/octet-stream");
+        request.setTransferTimeout(120000);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+
+        QNetworkReply* reply = manager.get(request);
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        bool timedOut = false;
+        bool tooLarge = false;
+        QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+        QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
+            timedOut = true;
             reply->abort();
             loop.quit();
-        }
-        if (progress) {
-            const int total = reply->header(QNetworkRequest::ContentLengthHeader).toInt();
-            progress(bytes.size(), total, QString("Скачано %1 МБ").arg(bytes.size() / 1048576.0, 0, 'f', 1));
-        }
-    });
-    loop.exec();
-    timeout.stop();
-    bytes += reply->readAll();
-    const auto error = reply->error();
-    const QString message = reply->errorString();
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    reply->deleteLater();
+        });
+        QObject::connect(reply, &QIODevice::readyRead, &loop, [&]() {
+            const QByteArray chunk = reply->readAll();
+            bytes += chunk;
+            if (bytes.size() > 250 * 1024 * 1024) {
+                tooLarge = true;
+                reply->abort();
+                loop.quit();
+                return;
+            }
+            if (progress) {
+                const qint64 total = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+                progress(bytes.size(), static_cast<int>(qMin<qint64>(total, std::numeric_limits<int>::max())),
+                         QString("Скачано %1 МБ").arg(bytes.size() / 1048576.0, 0, 'f', 1));
+            }
+        });
 
+        timeout.start(125000);
+        loop.exec();
+        timeout.stop();
+        bytes += reply->readAll();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString host = reply->url().host();
+        const QString message = reply->errorString();
+        const QNetworkReply::NetworkError networkError = reply->error();
+        reply->deleteLater();
+
+        if (tooLarge) {
+            qtFailure = QStringLiteral("Размер файла превысил 250 МБ.");
+            bytes.clear();
+        } else if (timedOut) {
+            qtFailure = QStringLiteral("Истекло время ожидания ответа GitHub.");
+            bytes.clear();
+        } else if (networkError != QNetworkReply::NoError || status < 200 || status >= 300 || bytes.isEmpty()) {
+            qtFailure = QStringLiteral("HTTP %1, %2: %3").arg(status).arg(host, message);
+            bytes.clear();
+        }
+    }
+
+    if (bytes.size() < 2 || bytes.left(2) != "MZ") {
+        bytes.clear();
+        QString curlFailure;
+        QString curl = QStandardPaths::findExecutable(QStringLiteral("curl.exe"));
+        if (curl.isEmpty())
+            curl = QStandardPaths::findExecutable(QStringLiteral("curl"));
+
+        if (curl.isEmpty()) {
+            throw std::runtime_error(QString("Qt не смог скачать обновление: %1. Системный curl не найден.")
+                                         .arg(qtFailure.isEmpty() ? QStringLiteral("не получен EXE") : qtFailure)
+                                         .toStdString());
+        }
+
+        QTemporaryFile curlOutput(QDir::tempPath() + QStringLiteral("/Git-Updater-curl-XXXXXX.exe"));
+        curlOutput.setAutoRemove(false);
+        if (!curlOutput.open())
+            throw std::runtime_error("Не удалось создать временный файл для резервного скачивания.");
+        const QString curlPath = curlOutput.fileName();
+        curlOutput.close();
+        QFile::remove(curlPath);
+
+        if (progress)
+            progress(0, 0, QStringLiteral("Повторяю скачивание через системный загрузчик Windows..."));
+
+        QProcess process;
+        process.setProgram(curl);
+        process.setArguments({
+            QStringLiteral("--location"),
+            QStringLiteral("--fail"),
+            QStringLiteral("--silent"),
+            QStringLiteral("--show-error"),
+            QStringLiteral("--retry"), QStringLiteral("2"),
+            QStringLiteral("--connect-timeout"), QStringLiteral("25"),
+            QStringLiteral("--max-time"), QStringLiteral("180"),
+            QStringLiteral("--max-filesize"), QStringLiteral("262144000"),
+            QStringLiteral("--user-agent"), userAgent(),
+            QStringLiteral("--output"), curlPath,
+            safeUrl
+        });
+        process.setProcessChannelMode(QProcess::SeparateChannels);
+        process.start();
+        if (!process.waitForStarted(10000)) {
+            QFile::remove(curlPath);
+            throw std::runtime_error(QString("Не удалось запустить системный curl: %1").arg(process.errorString()).toStdString());
+        }
+
+        while (!process.waitForFinished(250)) {
+            if (progress)
+                progress(0, 0, QStringLiteral("Скачиваю обновление через системный загрузчик Windows..."));
+        }
+
+        const QByteArray curlError = process.readAllStandardError();
+        if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+            QFile::remove(curlPath);
+            const QString message = QString::fromUtf8(curlError).trimmed();
+            throw std::runtime_error(QString("Не удалось скачать обновление. Qt: %1. curl: %2")
+                                         .arg(qtFailure.isEmpty() ? QStringLiteral("загрузка не завершена") : qtFailure,
+                                              message.isEmpty() ? QStringLiteral("код %1").arg(process.exitCode()) : message)
+                                         .toStdString());
+        }
+
+        QFile downloaded(curlPath);
+        if (!downloaded.open(QIODevice::ReadOnly)) {
+            QFile::remove(curlPath);
+            throw std::runtime_error("Системный загрузчик не создал файл обновления.");
+        }
+        bytes = downloaded.readAll();
+        downloaded.close();
+        QFile::remove(curlPath);
+    }
+
+    if (bytes.size() < 1024 || bytes.left(2) != "MZ")
+        throw std::runtime_error("GitHub вернул файл, который не является корректным Windows EXE.");
     if (bytes.size() > 250 * 1024 * 1024)
         throw std::runtime_error("Размер обновления превышает допустимый предел.");
-    if (error != QNetworkReply::NoError || status >= 400)
-        throw std::runtime_error(QString("Не удалось скачать обновление: %1").arg(message).toStdString());
-    if (bytes.size() < 1024 || bytes.left(2) != "MZ")
-        throw std::runtime_error("Скачанный файл не является корректным Windows EXE.");
 
-    QString expected = expectedDigest.trimmed().toLower();
-    if (expected.startsWith(QStringLiteral("sha256:")))
-        expected = expected.mid(7);
-    if (!expected.isEmpty()) {
-        const QString actual = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
-        if (actual != expected)
-            throw std::runtime_error("Контрольная сумма обновления не совпадает.");
-    }
+    QString expectedHash = expected;
+    if (expectedHash.startsWith(QStringLiteral("sha256:")))
+        expectedHash = expectedHash.mid(7);
+    const QString actualHash = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    if (actualHash.compare(expectedHash, Qt::CaseInsensitive) != 0)
+        throw std::runtime_error(QString("SHA-256 обновления не совпадает. Ожидалось %1, получено %2.")
+                                     .arg(expectedHash, actualHash)
+                                     .toStdString());
 
     QTemporaryFile output(QDir::tempPath() + QStringLiteral("/Git-Updater-XXXXXX.exe"));
     output.setAutoRemove(false);
@@ -904,7 +1001,10 @@ QString downloadUpdate(const QString& assetUrl, const QString& expectedDigest, P
         output.remove();
         throw std::runtime_error("Не удалось записать файл обновления.");
     }
-    output.flush();
+    if (!output.flush()) {
+        output.remove();
+        throw std::runtime_error("Не удалось сохранить файл обновления на диск.");
+    }
     const QString fileName = output.fileName();
     output.close();
     return fileName;
@@ -924,6 +1024,7 @@ bool launchUpdate(const QString& downloadedFile, QString* error)
             *error = QStringLiteral("Не удалось определить EXE приложения или скачанное обновление.");
         return false;
     }
+
     QFile input(source);
     if (!input.open(QIODevice::ReadOnly) || input.read(2) != "MZ") {
         if (error)
@@ -931,62 +1032,86 @@ bool launchUpdate(const QString& downloadedFile, QString* error)
         return false;
     }
 
+    const QString targetDirectory = QFileInfo(target).absolutePath();
     const QString staged = target + QStringLiteral(".git-updater-new");
     const QString backup = target + QStringLiteral(".git-updater-backup");
     QFile::remove(staged);
     if (!QFile::copy(source, staged)) {
         if (error)
-            *error = QStringLiteral("Не удалось подготовить новую версию приложения.");
+            *error = QStringLiteral("Не удалось подготовить новую версию рядом с EXE. Проверь права на папку приложения.");
         return false;
     }
 
-    auto quoted = [](const QString& value) {
-        QString result = value;
-        result.replace(QLatin1Char('"'), QStringLiteral("\"\""));
-        return QLatin1Char('"') + result + QLatin1Char('"');
+    QString powershell = QStandardPaths::findExecutable(QStringLiteral("powershell.exe"));
+    if (powershell.isEmpty()) {
+        const QString candidate = QDir(qEnvironmentVariable("WINDIR"))
+            .filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
+        if (QFileInfo(candidate).isFile())
+            powershell = candidate;
+    }
+    if (powershell.isEmpty()) {
+        QFile::remove(staged);
+        if (error)
+            *error = QStringLiteral("Windows PowerShell не найден. Скачанная версия сохранена, но автоматический перезапуск недоступен.");
+        return false;
+    }
+
+    auto psQuote = [](QString value) {
+        value.replace(QLatin1Char(39), QStringLiteral("''"));
+        return QLatin1Char(39) + value + QLatin1Char(39);
     };
 
     const quint64 pid = GetCurrentProcessId();
+    const QString scriptPath = QDir(QDir::tempPath()).filePath(
+        QStringLiteral("Git-Updater-update-") + QString::number(pid) + QStringLiteral(".ps1"));
+    const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const QString logPath = QDir(appData).filePath(QStringLiteral("update.log"));
+    QDir().mkpath(QFileInfo(logPath).absolutePath());
+
     const QString script = QStringList{
-        QStringLiteral("Option Explicit"),
-        QStringLiteral("Dim fso, shell, svc, processes, processId, targetExe, stagedExe, backupExe, scriptPath"),
-        QStringLiteral("Set fso = CreateObject(\"Scripting.FileSystemObject\")"),
-        QStringLiteral("Set shell = CreateObject(\"WScript.Shell\")"),
-        QStringLiteral("Set svc = GetObject(\"winmgmts:\\\\.\\root\\cimv2\")"),
-        QStringLiteral("processId = ") + QString::number(pid),
-        QStringLiteral("targetExe = ") + quoted(target),
-        QStringLiteral("stagedExe = ") + quoted(staged),
-        QStringLiteral("backupExe = ") + quoted(backup),
-        QStringLiteral("scriptPath = WScript.ScriptFullName"),
-        QStringLiteral("Do"),
-        QStringLiteral("  Set processes = svc.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE ProcessId = \" & processId)"),
-        QStringLiteral("  If processes.Count = 0 Then Exit Do"),
-        QStringLiteral("  WScript.Sleep 400"),
-        QStringLiteral("Loop"),
-        QStringLiteral("On Error Resume Next"),
-        QStringLiteral("If fso.FileExists(backupExe) Then fso.DeleteFile backupExe, True"),
-        QStringLiteral("Err.Clear"),
-        QStringLiteral("If fso.FileExists(targetExe) Then fso.MoveFile targetExe, backupExe"),
-        QStringLiteral("If Err.Number <> 0 Then WScript.Quit 2"),
-        QStringLiteral("Err.Clear"),
-        QStringLiteral("fso.MoveFile stagedExe, targetExe"),
-        QStringLiteral("If Err.Number <> 0 Then"),
-        QStringLiteral("  If fso.FileExists(backupExe) Then fso.MoveFile backupExe, targetExe"),
-        QStringLiteral("  WScript.Quit 3"),
-        QStringLiteral("End If"),
-        QStringLiteral("Err.Clear"),
-        QStringLiteral("If Not fso.FileExists(targetExe) Then"),
-        QStringLiteral("  If fso.FileExists(backupExe) Then fso.MoveFile backupExe, targetExe"),
-        QStringLiteral("  WScript.Quit 4"),
-        QStringLiteral("End If"),
-        QStringLiteral("shell.Run Chr(34) & targetExe & Chr(34) & \" --restore-window\", 1, False"),
-        QStringLiteral("WScript.Sleep 7000"),
-        QStringLiteral("If fso.FileExists(backupExe) Then fso.DeleteFile backupExe, True"),
-        QStringLiteral("WScript.Sleep 500"),
-        QStringLiteral("If fso.FileExists(scriptPath) Then fso.DeleteFile scriptPath, True")
+        QStringLiteral("$ErrorActionPreference = 'Stop'"),
+        QStringLiteral("$processId = ") + QString::number(pid),
+        QStringLiteral("$target = ") + psQuote(QDir::toNativeSeparators(target)),
+        QStringLiteral("$staged = ") + psQuote(QDir::toNativeSeparators(staged)),
+        QStringLiteral("$backup = ") + psQuote(QDir::toNativeSeparators(backup)),
+        QStringLiteral("$workingDirectory = ") + psQuote(QDir::toNativeSeparators(targetDirectory)),
+        QStringLiteral("$logPath = ") + psQuote(QDir::toNativeSeparators(logPath)),
+        QStringLiteral("$scriptPath = ") + psQuote(QDir::toNativeSeparators(scriptPath)),
+        QStringLiteral("$newProcess = $null"),
+        QStringLiteral("$moved = $false"),
+        QStringLiteral("function Write-UpdateLog([string]$message) { Add-Content -LiteralPath $logPath -Value ((Get-Date).ToString('s') + ' ' + $message) }"),
+        QStringLiteral("try {"),
+        QStringLiteral("  while (Get-Process -Id $processId -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }"),
+        QStringLiteral("  if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force }"),
+        QStringLiteral("  for ($attempt = 0; $attempt -lt 40; $attempt++) {"),
+        QStringLiteral("    try { Move-Item -LiteralPath $target -Destination $backup -Force; $moved = $true; break } catch { Start-Sleep -Milliseconds 500 }"),
+        QStringLiteral("  }"),
+        QStringLiteral("  if (-not $moved) { throw 'Could not move the old executable. Check folder permissions.' }"),
+        QStringLiteral("  Move-Item -LiteralPath $staged -Destination $target -Force"),
+        QStringLiteral("  if (-not (Test-Path -LiteralPath $target)) { throw 'The updated executable is missing.' }"),
+        QStringLiteral("  $newProcess = Start-Process -FilePath $target -WorkingDirectory $workingDirectory -PassThru"),
+        QStringLiteral("  Start-Sleep -Seconds 12"),
+        QStringLiteral("  $newProcess.Refresh()"),
+        QStringLiteral("  if ($newProcess.HasExited) { throw 'The updated application exited during startup.' }"),
+        QStringLiteral("  Remove-Item -LiteralPath $backup -Force"),
+        QStringLiteral("  Write-UpdateLog 'Update installed successfully.'"),
+        QStringLiteral("} catch {"),
+        QStringLiteral("  $message = $_.Exception.Message"),
+        QStringLiteral("  try {"),
+        QStringLiteral("    if ($newProcess -and -not $newProcess.HasExited) { Stop-Process -Id $newProcess.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }"),
+        QStringLiteral("    if ($moved -and (Test-Path -LiteralPath $backup)) {"),
+        QStringLiteral("      if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }"),
+        QStringLiteral("      Move-Item -LiteralPath $backup -Destination $target -Force"),
+        QStringLiteral("      Start-Process -FilePath $target -WorkingDirectory $workingDirectory"),
+        QStringLiteral("    }"),
+        QStringLiteral("  } catch { $message = $message + ' Rollback failed: ' + $_.Exception.Message }"),
+        QStringLiteral("  Write-UpdateLog ('Update failed: ' + $message)"),
+        QStringLiteral("} finally {"),
+        QStringLiteral("  Start-Sleep -Milliseconds 700"),
+        QStringLiteral("  Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue"),
+        QStringLiteral("}")
     }.join(QStringLiteral("\r\n"));
 
-    const QString scriptPath = QDir(QDir::tempPath()).filePath(QStringLiteral("Git-Updater-update-") + QString::number(pid) + QStringLiteral(".vbs"));
     QFile scriptFile(scriptPath);
     if (!scriptFile.open(QIODevice::WriteOnly)) {
         QFile::remove(staged);
@@ -994,26 +1119,35 @@ bool launchUpdate(const QString& downloadedFile, QString* error)
             *error = QStringLiteral("Не удалось создать сценарий установки обновления.");
         return false;
     }
-    QByteArray utf16("\xFF\xFE", 2);
-    const ushort* encoded = script.utf16();
-    for (qsizetype i = 0; i < script.size(); ++i) {
-        const ushort character = encoded[i];
-        utf16.append(static_cast<char>(character & 0xff));
-        utf16.append(static_cast<char>((character >> 8) & 0xff));
+    QByteArray scriptBytes("\xEF\xBB\xBF", 3);
+    scriptBytes += script.toUtf8();
+    if (scriptFile.write(scriptBytes) != scriptBytes.size()) {
+        scriptFile.close();
+        QFile::remove(scriptPath);
+        QFile::remove(staged);
+        if (error)
+            *error = QStringLiteral("Не удалось записать сценарий установки обновления.");
+        return false;
     }
-    scriptFile.write(utf16);
     scriptFile.close();
 
-    if (!QProcess::startDetached(QStringLiteral("wscript.exe"), {QStringLiteral("//B"), scriptPath}, QFileInfo(target).absolutePath())) {
+    if (!QProcess::startDetached(powershell,
+                                 {QStringLiteral("-NoLogo"), QStringLiteral("-NoProfile"),
+                                  QStringLiteral("-NonInteractive"), QStringLiteral("-WindowStyle"),
+                                  QStringLiteral("Hidden"), QStringLiteral("-ExecutionPolicy"),
+                                  QStringLiteral("Bypass"), QStringLiteral("-File"), scriptPath},
+                                 targetDirectory)) {
         QFile::remove(scriptPath);
         QFile::remove(staged);
         if (error)
             *error = QStringLiteral("Не удалось запустить установщик обновления.");
         return false;
     }
+
     QFile::remove(source);
     return true;
 #endif
+}
 }
 
 }
