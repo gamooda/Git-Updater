@@ -2878,8 +2878,9 @@ void AppWindow::updateCheckFinished(const QVariantMap& result)
 {
     updateRelease_ = result;
     updateCheckButton_->setEnabled(true);
-    const QString currentVersion = result.value(QStringLiteral("current_version")).toString(
-        QCoreApplication::applicationVersion());
+    QString currentVersion = result.value(QStringLiteral("current_version")).toString();
+    if (currentVersion.isEmpty())
+        currentVersion = QCoreApplication::applicationVersion();
     updateVersionLabel_->setText(QStringLiteral("Установлена версия v%1").arg(currentVersion));
     if (result.value(QStringLiteral("update_available")).toBool()) {
         const QString version = result.value(QStringLiteral("latest_version")).toString();
