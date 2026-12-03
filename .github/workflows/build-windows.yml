@@ -88,13 +88,13 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.4
-          name: Git-Updater 0.4.4 - C++ / Qt 6
+          tag_name: v0.4.5
+          name: Git-Updater 0.4.5 - C++ / Qt 6
           target_commitish: main
           make_latest: true
           overwrite_files: true
           body: |
-            ## Git-Updater 0.4.4 — native C++ edition
+            ## Git-Updater 0.4.5 — native C++ edition
 
             - Переписано на C++17 и Qt 6 Widgets.
             - Сохранён тёмный интерфейс Git-Updater и SVG-иконки.
@@ -118,6 +118,7 @@ jobs:
             - Установка новой версии выполняется отдельным PowerShell-процессом с ожиданием закрытия приложения и откатом при сбое.
             - Windows CI скачивает актуальный EXE двумя способами и проверяет его заголовок и SHA-256.
             - Исправлены слои модальных окон авторизации, размеры текста загрузки GitHub CLI и отображение ошибок запуска.
+            - Основное окно заблокировано до проверки токена через GitHub API и полной загрузки профиля; ошибки и отмена входа не снимают блокировку.
           files: |
             dist/Git-Updater.exe
             Git-Updater-Windows-x64.zip
