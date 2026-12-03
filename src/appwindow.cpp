@@ -306,6 +306,41 @@ private:
     bool restoreOnDrag_ = false;
 };
 
+class PathDisplayEdit final : public QLineEdit
+{
+public:
+    explicit PathDisplayEdit(QWidget* parent = nullptr)
+        : QLineEdit(parent)
+    {
+        setReadOnly(true);
+        setFocusPolicy(Qt::NoFocus);
+        setCursor(Qt::ArrowCursor);
+        setDragEnabled(false);
+        setContextMenuPolicy(Qt::NoContextMenu);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        event->accept();
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        event->accept();
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        event->accept();
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent* event) override
+    {
+        event->accept();
+    }
+};
+
 }
 
 AppWindow::AppWindow(QWidget* parent)
@@ -341,6 +376,7 @@ AppWindow::AppWindow(QWidget* parent)
     tutorialSeen_ = settings_.value(QStringLiteral("tutorial_seen"), false).toBool();
 
     buildUi();
+    qApp->installEventFilter(this);
 
     downloadPath_ = settings_.value(QStringLiteral("download_path")).toString();
     if (downloadPath_.isEmpty() || !QFileInfo(downloadPath_).isDir())
@@ -366,6 +402,7 @@ AppWindow::AppWindow(QWidget* parent)
 
 AppWindow::~AppWindow()
 {
+    qApp->removeEventFilter(this);
     loginTimer_.stop();
     trackerTimer_.stop();
     gameTimer_.stop();
@@ -504,7 +541,7 @@ QWidget* AppWindow::buildGamePage()
     auto* addonsHint = makeLabel(QStringLiteral("Путь к папке: GarrysMod/garrysmod/<span style='color:#7ee787;font-weight:800;'>addons</span>. Выбирай именно конечную папку addons."), QStringLiteral("pageSubtitle"), true);
     installBox->addWidget(addonsHint);
     auto* pathRow = new QHBoxLayout;
-    gamePathEdit_ = new QLineEdit;
+    gamePathEdit_ = new PathDisplayEdit;
     gamePathEdit_->setReadOnly(true);
     gamePathEdit_->setPlaceholderText(QStringLiteral("Путь к .../garrysmod/addons"));
     pathRow->addWidget(gamePathEdit_, 1);
@@ -782,7 +819,7 @@ QWidget* AppWindow::buildSettingsPage()
     pathBox->setSpacing(9);
     pathBox->addWidget(makeLabel(QStringLiteral("ПАПКА ЗАГРУЗОК"), QStringLiteral("sectionTitle")));
     pathBox->addWidget(makeLabel(QStringLiteral("Папка, в которую сохраняются выбранные файлы и папки из GitHub."), QStringLiteral("pageSubtitle"), true));
-    settingsPathEdit_ = new QLineEdit;
+    settingsPathEdit_ = new PathDisplayEdit;
     settingsPathEdit_->setReadOnly(true);
     pathBox->addWidget(settingsPathEdit_);
     auto* pathActions = new QHBoxLayout;
@@ -966,7 +1003,7 @@ void AppWindow::buildUi()
     welcomeSelectedPath_->setWordWrap(false);
     welcomeSelectedPath_->setMinimumWidth(0);
     welcomeSelectedPath_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    welcomeSelectedPath_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    welcomeSelectedPath_->setTextInteractionFlags(Qt::NoTextInteraction);
     selectedPathLayout->addWidget(welcomeSelectedPath_);
     welcomeBox->addWidget(welcomeSelectedPanel_);
 
@@ -989,6 +1026,7 @@ void AppWindow::buildUi()
     welcomeExpectedPath_ = makeLabel(QStringLiteral("...\\GarrysMod\\garrysmod\\addons"), QStringLiteral("welcomeExpectedPath"));
     welcomeExpectedPath_->setTextFormat(Qt::PlainText);
     welcomeExpectedPath_->setWordWrap(false);
+    welcomeExpectedPath_->setTextInteractionFlags(Qt::NoTextInteraction);
     expectedPathLayout->addWidget(welcomeExpectedPath_);
     welcomeBox->addWidget(welcomeExpectedPanel_);
 
@@ -1282,6 +1320,13 @@ void AppWindow::resizeEvent(QResizeEvent* event)
         syncOverlays();
         updateWelcomePathDisplay();
     });
+}
+
+bool AppWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::ContextMenu)
+        return true;
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void AppWindow::changeEvent(QEvent* event)
