@@ -361,14 +361,14 @@ QWidget* AppWindow::buildSidebar()
     accountRow->addWidget(sidebarAvatar_);
     auto* accountText = new QVBoxLayout;
     accountText->setSpacing(2);
-    sidebarUsername_ = makeLabel(QStringLiteral("Гость"), QStringLiteral("accountName"));
+    sidebarUsername_ = makeLabel(QStringLiteral("Не подключён"), QStringLiteral("accountName"));
     sidebarAccountDetail_ = makeLabel(QStringLiteral("Не подключён"), QStringLiteral("accountDetail"));
     sidebarAccountDetail_->setProperty("connected", false);
     accountText->addWidget(sidebarUsername_);
     accountText->addWidget(sidebarAccountDetail_);
     accountRow->addLayout(accountText, 1);
     layout->addWidget(account);
-    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.3"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
+    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.4"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
     return sidebar;
 }
 
@@ -711,7 +711,7 @@ QWidget* AppWindow::buildSettingsPage()
             tree_->clear();
             trackerTimer_.stop();
             setStatus(false);
-            sidebarUsername_->setText(QStringLiteral("Гость"));
+            sidebarUsername_->setText(QStringLiteral("Не подключён"));
             sidebarAvatar_->setPixmap(avatarPixmap({}, 34));
             settingsAccount_->setText(QStringLiteral("Не подключён"));
             settingsLoginButton_->setEnabled(true);
@@ -817,11 +817,14 @@ void AppWindow::buildUi()
     welcomeOverlay_ = new QFrame(shell_);
     welcomeOverlay_->setObjectName(QStringLiteral("welcomeOverlay"));
     auto* welcomeLayout = new QVBoxLayout(welcomeOverlay_);
+    welcomeLayout->setContentsMargins(18, 18, 18, 18);
+    welcomeLayout->setSpacing(0);
     welcomeLayout->addStretch(1);
     auto* welcomeCard = makePanel(QStringLiteral("welcomeCard"));
     welcomeCard->setMaximumWidth(700);
     auto* welcomeBox = new QVBoxLayout(welcomeCard);
-    welcomeBox->setContentsMargins(24, 22, 24, 22);
+    welcomeBox->setContentsMargins(26, 24, 26, 24);
+    welcomeBox->setSpacing(13);
     auto* welcomeTitle = makeLabel(QStringLiteral("Добро пожаловать в Git-Updater"), QStringLiteral("welcomeTitle"));
     welcomeTitle->setAlignment(Qt::AlignCenter);
     welcomeBox->addWidget(welcomeTitle);
@@ -836,9 +839,6 @@ void AppWindow::buildUi()
     connect(login, &QPushButton::clicked, this, &AppWindow::startLogin);
     welcomeButtons->addWidget(login);
     welcomeBox->addLayout(welcomeButtons);
-    auto* skip = makeButton(QStringLiteral("Продолжить как гость"), QStringLiteral("flatButton"));
-    connect(skip, &QPushButton::clicked, welcomeOverlay_, &QWidget::hide);
-    welcomeBox->addWidget(skip, 0, Qt::AlignRight);
     welcomeLayout->addWidget(welcomeCard, 0, Qt::AlignHCenter);
     welcomeLayout->addStretch(1);
     welcomeOverlay_->hide();
@@ -846,14 +846,23 @@ void AppWindow::buildUi()
     loadingOverlay_ = new QFrame(shell_);
     loadingOverlay_->setObjectName(QStringLiteral("loadingOverlay"));
     auto* loadingLayout = new QVBoxLayout(loadingOverlay_);
+    loadingLayout->setContentsMargins(18, 18, 18, 18);
+    loadingLayout->setSpacing(0);
     loadingLayout->addStretch(1);
     auto* loadingCard = makePanel(QStringLiteral("loadingCard"));
-    loadingCard->setFixedWidth(390);
+    loadingCard->setFixedWidth(440);
+    loadingCard->setMinimumHeight(178);
     auto* loadingBox = new QVBoxLayout(loadingCard);
-    loadingBox->setContentsMargins(22, 20, 22, 20);
-    loadingBox->setSpacing(12);
-    loadingBox->addWidget(makeLabel(QStringLiteral("ПОДКЛЮЧЕНИЕ GITHUB"), QStringLiteral("loadingTitle")));
+    loadingBox->setContentsMargins(28, 26, 28, 26);
+    loadingBox->setSpacing(15);
+    auto* loadingTitle = makeLabel(QStringLiteral("ПОДКЛЮЧЕНИЕ GITHUB"), QStringLiteral("loadingTitle"));
+    loadingTitle->setAlignment(Qt::AlignCenter);
+    loadingTitle->setMinimumHeight(30);
+    loadingBox->addWidget(loadingTitle);
     loadingDetail_ = makeLabel(QStringLiteral("Проверяю сохранённую авторизацию..."), QStringLiteral("loadingDetail"), true);
+    loadingDetail_->setAlignment(Qt::AlignCenter);
+    loadingDetail_->setMinimumHeight(52);
+    loadingDetail_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     loadingBox->addWidget(loadingDetail_);
     loadingBar_ = new QProgressBar;
     loadingBar_->setRange(0, 0);
@@ -867,18 +876,23 @@ void AppWindow::buildUi()
     modalOverlay_ = new QFrame(shell_);
     modalOverlay_->setObjectName(QStringLiteral("modalOverlay"));
     auto* modalOuter = new QVBoxLayout(modalOverlay_);
+    modalOuter->setContentsMargins(18, 18, 18, 18);
+    modalOuter->setSpacing(0);
     modalOuter->addStretch(1);
     auto* modalCard = makePanel(QStringLiteral("modalCard"));
     modalCard->setMinimumWidth(440);
     modalCard->setMaximumWidth(590);
     auto* modalBox = new QVBoxLayout(modalCard);
-    modalBox->setContentsMargins(25, 23, 25, 21);
-    modalBox->setSpacing(12);
+    modalBox->setContentsMargins(28, 26, 28, 24);
+    modalBox->setSpacing(14);
     modalTitle_ = makeLabel({}, QStringLiteral("modalTitle"));
     modalTitle_->setAlignment(Qt::AlignCenter);
+    modalTitle_->setMinimumHeight(30);
     modalBox->addWidget(modalTitle_);
     modalMessage_ = makeLabel({}, QStringLiteral("modalMessage"), true);
     modalMessage_->setAlignment(Qt::AlignCenter);
+    modalMessage_->setMinimumHeight(50);
+    modalMessage_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     modalBox->addWidget(modalMessage_);
     modalStep_ = makeLabel({}, QStringLiteral("modalStep"));
     modalBox->addWidget(modalStep_);
@@ -886,6 +900,8 @@ void AppWindow::buildUi()
     modalCode_->setAlignment(Qt::AlignCenter);
     modalBox->addWidget(modalCode_);
     modalStatus_ = makeLabel({}, QStringLiteral("modalStatus"), true);
+    modalStatus_->setMinimumHeight(34);
+    modalStatus_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     modalBox->addWidget(modalStatus_);
     modalExtra_ = new QWidget;
     modalBox->addWidget(modalExtra_);
@@ -901,6 +917,10 @@ void AppWindow::buildUi()
 
 void AppWindow::showModal(const QString& title, const QString& message, const QList<QPair<QString, std::function<void()>>>& actions)
 {
+    if (loadingOverlay_)
+        loadingOverlay_->hide();
+    if (welcomeOverlay_)
+        welcomeOverlay_->hide();
     modalTitle_->setText(title);
     modalMessage_->setText(message);
     modalCode_->hide();
@@ -955,6 +975,12 @@ void AppWindow::setLoading(bool visible, const QString& detail)
 {
     if (!detail.isEmpty())
         loadingDetail_->setText(detail);
+    if (visible) {
+        if (welcomeOverlay_)
+            welcomeOverlay_->hide();
+        if (modalOverlay_)
+            modalOverlay_->hide();
+    }
     syncOverlays();
     loadingOverlay_->setVisible(visible);
     if (visible) {
@@ -1058,7 +1084,7 @@ void AppWindow::runAsync(Task task, Success success, Failure failure)
 void AppWindow::initializeAuth()
 {
     if (!Backend::githubCliAvailable()) {
-        setStatus(false, QStringLiteral("Гость / Не подключён"));
+        setStatus(false, QStringLiteral("Не подключён"));
         if (mainStatus_)
             mainStatus_->setText(QStringLiteral("GitHub CLI будет загружен автоматически при первом подключении."));
         welcomeOverlay_->show();
@@ -1072,14 +1098,14 @@ void AppWindow::initializeAuth()
         if (result.value(QStringLiteral("authenticated")).toBool()) {
             loadProfile();
         } else {
-            setStatus(false, QStringLiteral("Гость / Не подключён"));
+            setStatus(false, QStringLiteral("Не подключён"));
             if (mainStatus_)
                 mainStatus_->setText(QStringLiteral("Подключи GitHub, чтобы открыть список репозиториев."));
             welcomeOverlay_->show();
             welcomeOverlay_->raise();
         }
     }, [this](const QString& error) {
-        setStatus(false, QStringLiteral("Гость / Не подключён"));
+        setStatus(false, QStringLiteral("Не подключён"));
         if (mainStatus_)
             mainStatus_->setText(error);
         welcomeOverlay_->show();
@@ -1101,7 +1127,11 @@ void AppWindow::setStatus(bool connected, const QString& detail)
 
 void AppWindow::startLogin()
 {
-    if (loginProcess_.state() == QProcess::Running) {
+    if (welcomeOverlay_)
+        welcomeOverlay_->hide();
+    if (loginProcess_.state() != QProcess::NotRunning) {
+        if (loadingOverlay_)
+            loadingOverlay_->hide();
         syncOverlays();
         modalOverlay_->show();
         modalOverlay_->raise();
@@ -1141,6 +1171,7 @@ void AppWindow::startLogin()
                                 QStringLiteral("--git-protocol"), QStringLiteral("https"),
                                 QStringLiteral("--web"), QStringLiteral("--clipboard=false")});
     loginProcess_.setProcessChannelMode(QProcess::MergedChannels);
+    loginProcess_.setWorkingDirectory(QCoreApplication::applicationDirPath());
     disconnect(&loginProcess_, nullptr, this, nullptr);
     connect(&loginProcess_, &QProcess::readyReadStandardOutput, this, &AppWindow::readLoginOutput);
     connect(&loginProcess_, &QProcess::finished, this, [this](int, QProcess::ExitStatus) {
@@ -1148,8 +1179,14 @@ void AppWindow::startLogin()
         QTimer::singleShot(250, this, &AppWindow::checkLoginStatus);
     });
     connect(&loginProcess_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
-        modalStatus_->setText(loginProcess_.errorString());
+        loginTimer_.stop();
+        modalStatus_->setText(QStringLiteral("Не удалось запустить GitHub CLI: %1").arg(loginProcess_.errorString()));
         modalStatus_->show();
+        if (!modalOverlay_->isVisible()) {
+            syncOverlays();
+            modalOverlay_->show();
+            modalOverlay_->raise();
+        }
     });
     showModal(QStringLiteral("Подключение GitHub"),
               QStringLiteral("Код появится ниже. Он будет скопирован автоматически. Введи его на официальной странице GitHub."),
@@ -1168,8 +1205,20 @@ void AppWindow::startLogin()
     modalCode_->show();
     modalStatus_->setText(QStringLiteral("Запрашиваю код подтверждения..."));
     modalStatus_->show();
-    loginProcess_.start();
+    loginProcess_.start(QIODevice::ReadOnly);
     loginTimer_.start();
+    const int attempt = loginAttemptId_;
+    QTimer::singleShot(12000, this, [this, attempt]() {
+        if (attempt != loginAttemptId_ || !modalOverlay_->isVisible() || !loginCode_.isEmpty())
+            return;
+        if (loginProcess_.state() == QProcess::NotRunning) {
+            modalStatus_->setText(QStringLiteral("GitHub CLI завершился, не выдав код подтверждения. Закрой окно и попробуй подключиться ещё раз."));
+            modalStatus_->show();
+        } else {
+            modalStatus_->setText(QStringLiteral("Ожидаю код от GitHub CLI. Окно входа уже открыто; после появления код скопируется автоматически."));
+            modalStatus_->show();
+        }
+    });
 }
 
 void AppWindow::readLoginOutput()
@@ -1298,7 +1347,7 @@ void AppWindow::loadProfile()
     }, [this](const QString& message) {
         token_.clear();
         user_ = {};
-        setStatus(false, QStringLiteral("Гость / Не подключён"));
+        setStatus(false, QStringLiteral("Не подключён"));
         welcomeOverlay_->show();
         welcomeOverlay_->raise();
         if (mainStatus_)
