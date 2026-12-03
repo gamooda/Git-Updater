@@ -16,6 +16,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTemporaryFile>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -30,7 +31,7 @@
 #endif
 
 #ifndef APP_VERSION
-#define APP_VERSION "0.4.1"
+#define APP_VERSION "0.4.2"
 #endif
 
 #ifndef APP_REPOSITORY
@@ -252,8 +253,10 @@ QString downloadsDefaultPath()
 
 QString githubCliPath()
 {
+    const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     const QString base = QCoreApplication::applicationDirPath();
     const QStringList candidates{
+        QDir(appData).filePath(QStringLiteral("vendor/gh/gh.exe")),
         QDir(base).filePath(QStringLiteral("vendor/gh/gh.exe")),
         QDir(base).filePath(QStringLiteral("gh.exe")),
         QDir(QDir::currentPath()).filePath(QStringLiteral("vendor/gh/gh.exe")),
@@ -269,6 +272,127 @@ QString githubCliPath()
 bool githubCliAvailable()
 {
     return !githubCliPath().isEmpty();
+}
+
+QString ensureGitHubCli()
+{
+    const QString existing = githubCliPath();
+    if (!existing.isEmpty())
+        return existing;
+
+    const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const QString cliDirectory = QDir(appData).filePath(QStringLiteral("vendor/gh"));
+    const QString target = QDir(cliDirectory).filePath(QStringLiteral("gh.exe"));
+    if (!QDir().mkpath(cliDirectory))
+        throw std::runtime_error("Не удалось создать папку для GitHub CLI.");
+
+    const QJsonObject release = jsonRequest(QUrl(QStringLiteral("https://api.github.com/repos/cli/cli/releases/latest"))).object();
+    const QJsonArray assets = release.value(QStringLiteral("assets")).toArray();
+    QJsonObject archiveAsset;
+    QJsonObject checksumAsset;
+    for (const QJsonValue& value : assets) {
+        const QJsonObject asset = value.toObject();
+        const QString name = asset.value(QStringLiteral("name")).toString();
+        if (name.endsWith(QStringLiteral("_windows_amd64.zip"), Qt::CaseInsensitive))
+            archiveAsset = asset;
+        else if (name.endsWith(QStringLiteral("_checksums.txt"), Qt::CaseInsensitive))
+            checksumAsset = asset;
+    }
+    const QString archiveName = archiveAsset.value(QStringLiteral("name")).toString();
+    const QString archiveUrl = archiveAsset.value(QStringLiteral("browser_download_url")).toString();
+    const QString checksumUrl = checksumAsset.value(QStringLiteral("browser_download_url")).toString();
+    const qint64 archiveSize = archiveAsset.value(QStringLiteral("size")).toVariant().toLongLong();
+    if (archiveName.isEmpty() || archiveUrl.isEmpty() || checksumUrl.isEmpty()
+        || archiveSize <= 0 || archiveSize > 60 * 1024 * 1024)
+        throw std::runtime_error("Не удалось найти официальный архив GitHub CLI для Windows x64.");
+
+    const QByteArray checksumData = networkRequest(QUrl(safeReleaseUrl(checksumUrl)), {}, "text/plain", 45000);
+    QString expectedHash;
+    const QRegularExpression hashPattern(QStringLiteral("^([0-9a-fA-F]{64})\\s+\\*?") + QRegularExpression::escape(archiveName) + QStringLiteral("\\s*$"),
+                                         QRegularExpression::CaseInsensitiveOption | QRegularExpression::MultilineOption);
+    const QRegularExpressionMatch hashMatch = hashPattern.match(QString::fromUtf8(checksumData));
+    if (hashMatch.hasMatch())
+        expectedHash = hashMatch.captured(1);
+    if (expectedHash.isEmpty())
+        throw std::runtime_error("Официальный файл контрольных сумм GitHub CLI не содержит запись для Windows x64.");
+
+    const QByteArray archive = networkRequest(QUrl(safeReleaseUrl(archiveUrl)), {}, "application/octet-stream", 120000);
+    if (archive.size() < 4 || archive.size() > 60 * 1024 * 1024 || !archive.startsWith("PK"))
+        throw std::runtime_error("Скачанный архив GitHub CLI повреждён.");
+
+    const QByteArray actualHash = QCryptographicHash::hash(archive, QCryptographicHash::Sha256).toHex();
+    if (actualHash.compare(expectedHash.toLatin1(), Qt::CaseInsensitive) != 0)
+        throw std::runtime_error("Контрольная сумма GitHub CLI не совпадает. Файл отклонён.");
+
+    QTemporaryDir extraction(QDir(cliDirectory).filePath(QStringLiteral("extract-XXXXXX")));
+    if (!extraction.isValid())
+        throw std::runtime_error("Не удалось создать временную папку для распаковки GitHub CLI.");
+
+    QTemporaryFile archiveFile(QDir::tempPath() + QStringLiteral("/Git-Updater-gh-XXXXXX.zip"));
+    if (!archiveFile.open() || archiveFile.write(archive) != archive.size())
+        throw std::runtime_error("Не удалось сохранить архив GitHub CLI.");
+    archiveFile.close();
+
+    QString powershell = QStandardPaths::findExecutable(QStringLiteral("powershell.exe"));
+    if (powershell.isEmpty()) {
+        const QString candidate = QDir(qEnvironmentVariable("WINDIR"))
+            .filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
+        if (QFileInfo(candidate).isFile())
+            powershell = candidate;
+    }
+    if (powershell.isEmpty())
+        throw std::runtime_error("Windows PowerShell не найден. Не удалось распаковать GitHub CLI.");
+
+    auto quotePowerShell = [](QString value) {
+        value.replace(QLatin1Char(39), QStringLiteral("''"));
+        return QLatin1Char(39) + value + QLatin1Char(39);
+    };
+    const QString command = QStringLiteral("Expand-Archive -LiteralPath %1 -DestinationPath %2 -Force")
+        .arg(quotePowerShell(QDir::toNativeSeparators(archiveFile.fileName())),
+             quotePowerShell(QDir::toNativeSeparators(extraction.path())));
+    QProcess process;
+    process.setProgram(powershell);
+    process.setArguments({QStringLiteral("-NoLogo"), QStringLiteral("-NoProfile"),
+                          QStringLiteral("-NonInteractive"), QStringLiteral("-ExecutionPolicy"),
+                          QStringLiteral("Bypass"), QStringLiteral("-Command"), command});
+    process.start();
+    if (!process.waitForStarted(10000))
+        throw std::runtime_error(QString("Не удалось запустить PowerShell: %1").arg(process.errorString()).toStdString());
+    if (!process.waitForFinished(120000)) {
+        process.kill();
+        process.waitForFinished(2000);
+        throw std::runtime_error("Распаковка GitHub CLI заняла слишком много времени.");
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        QString detail = QString::fromUtf8(process.readAllStandardError()).trimmed();
+        if (detail.isEmpty())
+            detail = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+        throw std::runtime_error(QString("Не удалось распаковать GitHub CLI: %1").arg(detail).toStdString());
+    }
+
+    QString extractedExecutable;
+    QString extractedLicense;
+    QDirIterator iterator(extraction.path(), QDir::Files, QDirIterator::Subdirectories);
+    while (iterator.hasNext()) {
+        const QString path = iterator.next();
+        const QString name = QFileInfo(path).fileName();
+        if (name.compare(QStringLiteral("gh.exe"), Qt::CaseInsensitive) == 0)
+            extractedExecutable = path;
+        else if (name.compare(QStringLiteral("LICENSE"), Qt::CaseInsensitive) == 0)
+            extractedLicense = path;
+    }
+    if (extractedExecutable.isEmpty())
+        throw std::runtime_error("В официальном архиве GitHub CLI не найден gh.exe.");
+
+    QFile::remove(target);
+    if (!QFile::copy(extractedExecutable, target))
+        throw std::runtime_error("Не удалось установить GitHub CLI в папку данных пользователя.");
+    if (!extractedLicense.isEmpty()) {
+        const QString licenseTarget = QDir(cliDirectory).filePath(QStringLiteral("LICENSE-GITHUB-CLI.txt"));
+        QFile::remove(licenseTarget);
+        QFile::copy(extractedLicense, licenseTarget);
+    }
+    return QFileInfo(target).absoluteFilePath();
 }
 
 bool githubAuthenticated(int timeoutMs)
