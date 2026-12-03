@@ -369,7 +369,7 @@ QWidget* AppWindow::buildSidebar()
     accountText->addWidget(sidebarAccountDetail_);
     accountRow->addLayout(accountText, 1);
     layout->addWidget(account);
-    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.4"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
+    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.5"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
     return sidebar;
 }
 
@@ -732,7 +732,7 @@ QWidget* AppWindow::buildSettingsPage()
     updateBox->setContentsMargins(15, 14, 15, 14);
     updateBox->setSpacing(9);
     updateBox->addWidget(makeLabel(QStringLiteral("ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ"), QStringLiteral("sectionTitle")));
-    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.4"), QStringLiteral("pageSubtitle"));
+    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.5"), QStringLiteral("pageSubtitle"));
     updateBox->addWidget(updateVersionLabel_);
     updateStatusLabel_ = makeLabel(QStringLiteral("Проверяй обновления GitHub одной кнопкой."), QStringLiteral("muted"), true);
     updateBox->addWidget(updateStatusLabel_);
@@ -2530,7 +2530,7 @@ void AppWindow::checkForUpdates()
     updateCheckButton_->setEnabled(false);
     updateActionButton_->setEnabled(false);
     runAsync([]() {
-        return Backend::checkLatestRelease(QStringLiteral("0.4.4"));
+        return Backend::checkLatestRelease(QStringLiteral("0.4.5"));
     }, [this](const QVariantMap& result) {
         updateCheckFinished(result);
     }, [this](const QString& error) {
@@ -2559,7 +2559,7 @@ void AppWindow::updateCheckFinished(const QVariantMap& result)
         updateTitleButton_->show();
     } else {
         updatePhase_ = QStringLiteral("up_to_date");
-        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.4."));
+        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.5."));
         updateDetailLabel_->setText(result.value(QStringLiteral("release_url")).toString());
         updateActionButton_->setText(QStringLiteral("Нет обновлений"));
         updateActionButton_->setEnabled(false);
