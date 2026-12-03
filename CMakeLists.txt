@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(GitUpdater VERSION 0.4.16 LANGUAGES CXX)
+project(GitUpdater VERSION 0.4.17 LANGUAGES CXX)
 if(WIN32)
     enable_language(RC)
 endif()
