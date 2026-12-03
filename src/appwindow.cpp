@@ -1059,6 +1059,7 @@ void AppWindow::buildUi()
     syncOverlays();
     welcomeOverlay_->show();
     welcomeOverlay_->raise();
+    QTimer::singleShot(0, this, [this]() { updateWelcomePathDisplay(); });
 }
 
 void AppWindow::showModal(const QString& title, const QString& message, const QList<QPair<QString, std::function<void()>>>& actions)
@@ -1227,6 +1228,8 @@ void AppWindow::updateWelcomeFlow()
             welcomeStatus_->setObjectName(QStringLiteral("welcomeErrorStatus"));
         }
 
+        welcomeStatus_->style()->unpolish(welcomeStatus_);
+        welcomeStatus_->style()->polish(welcomeStatus_);
         if (pathSelected)
             updateWelcomePathDisplay();
     } else {
