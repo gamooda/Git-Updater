@@ -132,7 +132,14 @@ void updateMaximizeButtonIcon(QWidget* window)
 {
     if (!window)
         return;
-    auto* button = window->findChild<QPushButton*>(QStringLiteral("maximizeButton"));
+    QPushButton* button = nullptr;
+    const auto buttons = window->findChildren<QPushButton*>();
+    for (QPushButton* candidate : buttons) {
+        if (candidate->property("gitUpdaterMaximizeControl").toBool()) {
+            button = candidate;
+            break;
+        }
+    }
     if (!button)
         return;
     const QString iconName = isCustomMaximized(window) ? QStringLiteral("restore") : QStringLiteral("maximize");
@@ -889,6 +896,7 @@ void AppWindow::buildUi()
     connect(minimizeButton_, &QPushButton::clicked, this, &QWidget::showMinimized);
     titleRow->addWidget(minimizeButton_);
     maximizeButton_ = makeButton({}, QStringLiteral("windowControl"), QStringLiteral("maximize"), QColor("#8b949e"), 14);
+    maximizeButton_->setProperty("gitUpdaterMaximizeControl", true);
     maximizeButton_->setFixedSize(31, 29);
     connect(maximizeButton_, &QPushButton::clicked, this, [this]() {
         toggleCustomMaximized(this);
@@ -1271,8 +1279,8 @@ void AppWindow::initializeAuth()
         appendAuthLog(QStringLiteral("initializeAuth failed: %1").arg(error));
         setLoading(false);
         setStatus(false, QStringLiteral("Не подключён"));
-        welcomeStatus_->setText(QStringLiteral("Требуется вход в GitHub. %1").arg(error));
         updateWelcomeFlow();
+        welcomeStatus_->setText(QStringLiteral("Требуется вход в GitHub. %1").arg(error));
     });
 }
 
@@ -1681,7 +1689,6 @@ void AppWindow::loadProfile()
         token_.clear();
         user_ = {};
         setStatus(false, QStringLiteral("Не подключён"));
-        welcomeStatus_->setText(QStringLiteral("Не удалось загрузить профиль GitHub: %1").arg(message));
         updateWelcomeFlow();
         welcomeStatus_->setText(QStringLiteral("Не удалось загрузить профиль GitHub: %1").arg(message));
         if (mainStatus_)
