@@ -99,13 +99,13 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.12
-          name: Git-Updater 0.4.12 - C++ / Qt 6
+          tag_name: v0.4.13
+          name: Git-Updater 0.4.13 - C++ / Qt 6
           target_commitish: main
           make_latest: true
           overwrite_files: true
           body: |
-            ## Git-Updater 0.4.12 — native C++ edition
+            ## Git-Updater 0.4.13 — native C++ edition
 
             - Переписано на C++17 и Qt 6 Widgets.
             - Сохранён тёмный интерфейс Git-Updater и SVG-иконки.

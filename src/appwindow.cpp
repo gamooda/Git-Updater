@@ -479,7 +479,7 @@ QWidget* AppWindow::buildSidebar()
     accountText->addWidget(sidebarAccountDetail_);
     accountRow->addLayout(accountText, 1);
     layout->addWidget(account);
-    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.12"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
+    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v%1").arg(QCoreApplication::applicationVersion()), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
     return sidebar;
 }
 
@@ -842,7 +842,9 @@ QWidget* AppWindow::buildSettingsPage()
     updateBox->setContentsMargins(15, 14, 15, 14);
     updateBox->setSpacing(9);
     updateBox->addWidget(makeLabel(QStringLiteral("ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ"), QStringLiteral("sectionTitle")));
-    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.11"), QStringLiteral("pageSubtitle"));
+    updateVersionLabel_ = makeLabel(
+        QStringLiteral("Установлена версия v%1").arg(QCoreApplication::applicationVersion()),
+        QStringLiteral("pageSubtitle"));
     updateBox->addWidget(updateVersionLabel_);
     updateStatusLabel_ = makeLabel(QStringLiteral("Проверяй обновления GitHub одной кнопкой."), QStringLiteral("muted"), true);
     updateBox->addWidget(updateStatusLabel_);
@@ -1160,7 +1162,8 @@ void AppWindow::updateWelcomeFlow()
                 }
             }
             const QString pathLine = QStringLiteral(
-                "<span style='color:#8b949e;font-weight:700;'>Выбранный путь:</span><br>"
+                "<span style='color:#8b949e;font-weight:700;'>Выбранный путь · ожидается:</span> "
+                "<span style='color:#7ee787;font-weight:850;'>GarrysMod/garrysmod/addons</span><br>"
                 "<span style='font-weight:750;'>%1</span>").arg(selectedPathHtml);
             if (gameInstallStatus_ && gameInstallStatus_->text().startsWith(QStringLiteral("Проверяю"))) {
                 detail = QStringLiteral("%1<br><br>Проверяю выбранную папку и ищу исполняемый файл Garry's Mod...").arg(pathLine);
@@ -2855,8 +2858,9 @@ void AppWindow::checkForUpdates()
     updateDetailLabel_->clear();
     updateCheckButton_->setEnabled(false);
     updateActionButton_->setEnabled(false);
-    runAsync([]() {
-        return Backend::checkLatestRelease(QStringLiteral("0.4.11"));
+    const QString currentVersion = QCoreApplication::applicationVersion().trimmed();
+    runAsync([currentVersion]() {
+        return Backend::checkLatestRelease(currentVersion);
     }, [this](const QVariantMap& result) {
         updateCheckFinished(result);
     }, [this](const QString& error) {
@@ -2874,6 +2878,9 @@ void AppWindow::updateCheckFinished(const QVariantMap& result)
 {
     updateRelease_ = result;
     updateCheckButton_->setEnabled(true);
+    const QString currentVersion = result.value(QStringLiteral("current_version")).toString(
+        QCoreApplication::applicationVersion());
+    updateVersionLabel_->setText(QStringLiteral("Установлена версия v%1").arg(currentVersion));
     if (result.value(QStringLiteral("update_available")).toBool()) {
         const QString version = result.value(QStringLiteral("latest_version")).toString();
         updatePhase_ = QStringLiteral("available");
@@ -2885,7 +2892,7 @@ void AppWindow::updateCheckFinished(const QVariantMap& result)
         updateTitleButton_->show();
     } else {
         updatePhase_ = QStringLiteral("up_to_date");
-        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.11."));
+        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v%1.").arg(currentVersion));
         updateDetailLabel_->setText(result.value(QStringLiteral("release_url")).toString());
         updateActionButton_->setText(QStringLiteral("Нет обновлений"));
         updateActionButton_->setEnabled(false);
