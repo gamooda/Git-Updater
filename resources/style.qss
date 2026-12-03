@@ -406,57 +406,36 @@ QFrame#welcomeCard {
     border: 1px solid #30363d;
     border-radius: 14px;
 }
-QFrame#welcomeCard[warning="true"] {
-    border: 1px solid #d29922;
-}
 QLabel#welcomeTitle {
     color: #f0f6fc;
     font-size: 21px;
     font-weight: 850;
 }
-QLabel#welcomeTitle[warning="true"] {
-    color: #ffb4a9;
-}
 QLabel#welcomeText {
     color: #8b949e;
     font-size: 11px;
 }
-QLabel#welcomeErrorStatus {
-    color: #e3b341;
-    font-size: 11px;
-    font-weight: 650;
-}
-QFrame#welcomeSelectedPanel {
-    background: #251719;
-    border: 1px solid #8e3434;
+QFrame#welcomeSelectedPanel, QFrame#welcomeExpectedPanel {
+    background: #0d1117;
+    border: 1px solid #30363d;
     border-radius: 9px;
 }
-QLabel#welcomeErrorCaption {
-    color: #ffb4a9;
+QLabel#welcomePathCaption {
+    color: #c9d1d9;
     font-size: 11px;
-    font-weight: 800;
+    font-weight: 700;
 }
 QLabel#welcomeErrorPath {
-    color: #ff7b72;
+    color: #d98f8f;
     font-family: Consolas;
     font-size: 12px;
-    font-weight: 750;
-}
-QFrame#welcomeExpectedPanel {
-    background: #12251a;
-    border: 1px solid #238636;
-    border-radius: 9px;
-}
-QLabel#welcomeExpectedCaption {
-    color: #8b949e;
-    font-size: 11px;
     font-weight: 750;
 }
 QLabel#welcomeExpectedPath {
-    color: #7ee787;
+    color: #8fca9b;
     font-family: Consolas;
     font-size: 12px;
-    font-weight: 850;
+    font-weight: 800;
 }
 QLabel#stepNumber {
     color: #7ee787;

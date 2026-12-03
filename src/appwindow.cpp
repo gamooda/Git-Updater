@@ -949,8 +949,18 @@ void AppWindow::buildUi()
     auto* selectedPathLayout = new QVBoxLayout(welcomeSelectedPanel_);
     selectedPathLayout->setContentsMargins(14, 11, 14, 11);
     selectedPathLayout->setSpacing(7);
-    welcomeSelectedCaption_ = makeLabel(QStringLiteral("✕ Сейчас выбрано:"), QStringLiteral("welcomeErrorCaption"));
-    selectedPathLayout->addWidget(welcomeSelectedCaption_);
+    auto* selectedCaptionRow = new QHBoxLayout;
+    selectedCaptionRow->setContentsMargins(0, 0, 0, 0);
+    selectedCaptionRow->setSpacing(7);
+    auto* selectedIcon = makeLabel();
+    selectedIcon->setFixedSize(16, 16);
+    selectedIcon->setAlignment(Qt::AlignCenter);
+    selectedIcon->setPixmap(IconFactory::pixmap(QStringLiteral("close"), QColor("#8b949e"), 16));
+    selectedCaptionRow->addWidget(selectedIcon);
+    welcomeSelectedCaption_ = makeLabel(QStringLiteral("Сейчас выбрано:"), QStringLiteral("welcomePathCaption"));
+    selectedCaptionRow->addWidget(welcomeSelectedCaption_);
+    selectedCaptionRow->addStretch(1);
+    selectedPathLayout->addLayout(selectedCaptionRow);
     welcomeSelectedPath_ = makeLabel({}, QStringLiteral("welcomeErrorPath"));
     welcomeSelectedPath_->setTextFormat(Qt::PlainText);
     welcomeSelectedPath_->setWordWrap(false);
@@ -964,8 +974,18 @@ void AppWindow::buildUi()
     auto* expectedPathLayout = new QVBoxLayout(welcomeExpectedPanel_);
     expectedPathLayout->setContentsMargins(14, 11, 14, 11);
     expectedPathLayout->setSpacing(7);
-    welcomeExpectedCaption_ = makeLabel(QStringLiteral("✓ Нужно указать папку addons внутри игры:"), QStringLiteral("welcomeExpectedCaption"));
-    expectedPathLayout->addWidget(welcomeExpectedCaption_);
+    auto* expectedCaptionRow = new QHBoxLayout;
+    expectedCaptionRow->setContentsMargins(0, 0, 0, 0);
+    expectedCaptionRow->setSpacing(7);
+    auto* expectedIcon = makeLabel();
+    expectedIcon->setFixedSize(16, 16);
+    expectedIcon->setAlignment(Qt::AlignCenter);
+    expectedIcon->setPixmap(IconFactory::pixmap(QStringLiteral("check"), QColor("#8b949e"), 16));
+    expectedCaptionRow->addWidget(expectedIcon);
+    welcomeExpectedCaption_ = makeLabel(QStringLiteral("Нужно указать папку addons внутри игры:"), QStringLiteral("welcomePathCaption"));
+    expectedCaptionRow->addWidget(welcomeExpectedCaption_);
+    expectedCaptionRow->addStretch(1);
+    expectedPathLayout->addLayout(expectedCaptionRow);
     welcomeExpectedPath_ = makeLabel(QStringLiteral("...\\GarrysMod\\garrysmod\\addons"), QStringLiteral("welcomeExpectedPath"));
     welcomeExpectedPath_->setTextFormat(Qt::PlainText);
     welcomeExpectedPath_->setWordWrap(false);
@@ -1175,18 +1195,7 @@ void AppWindow::updateWelcomeFlow()
         && QFileInfo(gameExecutable_).isFile();
     const bool checkingFolder = pathSelected && gameInstallStatus_
         && gameInstallStatus_->text().startsWith(QStringLiteral("Проверяю"));
-    const bool invalidFolder = authenticated && pathSelected && !folderReady && !checkingFolder;
 
-    if (welcomeCard_) {
-        welcomeCard_->setProperty("warning", authenticated && !folderReady);
-        welcomeCard_->style()->unpolish(welcomeCard_);
-        welcomeCard_->style()->polish(welcomeCard_);
-    }
-    if (welcomeTitle_) {
-        welcomeTitle_->setProperty("warning", invalidFolder);
-        welcomeTitle_->style()->unpolish(welcomeTitle_);
-        welcomeTitle_->style()->polish(welcomeTitle_);
-    }
     if (welcomeSelectedPanel_)
         welcomeSelectedPanel_->setVisible(authenticated && pathSelected && !folderReady);
     if (welcomeExpectedPanel_)
@@ -1225,7 +1234,7 @@ void AppWindow::updateWelcomeFlow()
             welcomeStatus_->setText(error.isEmpty()
                 ? QStringLiteral("Эта папка не подходит для установки Garry's Mod.")
                 : error);
-            welcomeStatus_->setObjectName(QStringLiteral("welcomeErrorStatus"));
+            welcomeStatus_->setObjectName(QStringLiteral("welcomeText"));
         }
 
         welcomeStatus_->style()->unpolish(welcomeStatus_);
