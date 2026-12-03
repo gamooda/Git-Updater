@@ -1,5 +1,7 @@
 #include <QtTest>
 #include <QFile>
+#include <QFileInfo>
+#include <QProcess>
 #include <stdexcept>
 
 #include "backend.h"
@@ -122,6 +124,42 @@ private slots:
         );
     }
 
+
+    void githubCliInstallSmoke()
+    {
+        if (!qEnvironmentVariableIsSet("GIT_UPDATER_CLI_SMOKE"))
+            QSKIP("GitHub CLI installation integration test is enabled in Windows CI only.");
+
+        QString executablePath;
+        qputenv("GIT_UPDATER_FORCE_CLI_INSTALL", "1");
+        try {
+            executablePath = Backend::ensureGitHubCli();
+        } catch (const std::exception& error) {
+            qunsetenv("GIT_UPDATER_FORCE_CLI_INSTALL");
+            QFAIL(qPrintable(QStringLiteral("GitHub CLI installation failed: %1").arg(QString::fromUtf8(error.what()))));
+            return;
+        } catch (...) {
+            qunsetenv("GIT_UPDATER_FORCE_CLI_INSTALL");
+            QFAIL("GitHub CLI installation failed with an unknown exception.");
+            return;
+        }
+        qunsetenv("GIT_UPDATER_FORCE_CLI_INSTALL");
+
+        QVERIFY(QFileInfo(executablePath).isFile());
+        QFile executable(executablePath);
+        QVERIFY(executable.open(QIODevice::ReadOnly));
+        QCOMPARE(executable.read(2), QByteArray("MZ"));
+        executable.close();
+
+        QProcess process;
+        process.start(executablePath, {QStringLiteral("--version")});
+        QVERIFY2(process.waitForStarted(10000), qPrintable(process.errorString()));
+        QVERIFY(process.waitForFinished(15000));
+        QCOMPARE(process.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(process.exitCode(), 0);
+        const QString output = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+        QVERIFY2(output.contains(QStringLiteral("gh version"), Qt::CaseInsensitive), qPrintable(output));
+    }
 
     void releaseDownloadSmoke()
     {

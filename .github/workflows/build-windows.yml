@@ -43,8 +43,10 @@ jobs:
         run: |
           $env:PATH = "$env:QT_ROOT_DIR/bin;$env:PATH"
           $env:GIT_UPDATER_UPDATE_SMOKE = "1"
+          $env:GIT_UPDATER_CLI_SMOKE = "1"
           & "build/Release/Git-Updater-Tests.exe" -v2
           if ($LASTEXITCODE -ne 0) { throw "Git-Updater C++ tests failed." }
+          Remove-Item Env:GIT_UPDATER_CLI_SMOKE
           ctest --test-dir build -C Release --output-on-failure
 
       - name: Deploy Qt libraries and plugins
@@ -88,8 +90,8 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.8
-          name: Git-Updater 0.4.8 - C++ / Qt 6
+          tag_name: v0.4.9
+          name: Git-Updater 0.4.9 - C++ / Qt 6
           target_commitish: main
           make_latest: true
           overwrite_files: true
@@ -124,6 +126,8 @@ jobs:
             - Подробно записываются вывод GitHub CLI, параметры и состояние процесса, отправка Enter, проверки gh auth status, ответы GitHub API и загрузка профиля.
             - Device codes и GitHub tokens автоматически удаляются из логов.
             - Загрузка файлов релиза GitHub CLI выполняется через curl.exe с резервным Qt Network и расширенным логированием.
+            - Распаковка GitHub CLI переведена на .NET ZipFile с явной проверкой bin/gh.exe и диагностикой извлечённых файлов.
+            - Windows CI проверяет загрузку, SHA-256, распаковку и запуск gh.exe --version.
           files: |
             dist/Git-Updater.exe
             Git-Updater-Windows-x64.zip

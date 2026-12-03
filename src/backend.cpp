@@ -33,7 +33,7 @@
 #endif
 
 #ifndef APP_VERSION
-#define APP_VERSION "0.4.8"
+#define APP_VERSION "0.4.9"
 #endif
 
 #ifndef APP_REPOSITORY
@@ -426,7 +426,8 @@ bool githubCliAvailable()
 QString ensureGitHubCli()
 {
     AuthLog::write(QStringLiteral("ensureGitHubCli: checking cached GitHub CLI."));
-    const QString existing = githubCliPath();
+    const bool forceDownload = qEnvironmentVariableIsSet(QStringLiteral("GIT_UPDATER_FORCE_CLI_INSTALL"));
+    const QString existing = forceDownload ? QString() : githubCliPath();
     if (!existing.isEmpty()) {
         AuthLog::write(QStringLiteral("ensureGitHubCli: cached CLI found at %1.").arg(existing));
         return existing;
@@ -510,10 +511,25 @@ QString ensureGitHubCli()
         value.replace(QLatin1Char(39), QStringLiteral("''"));
         return QLatin1Char(39) + value + QLatin1Char(39);
     };
-    const QString command = QStringLiteral("Expand-Archive -LiteralPath %1 -DestinationPath %2 -Force")
-        .arg(quotePowerShell(QDir::toNativeSeparators(archiveFile.fileName())),
-             quotePowerShell(QDir::toNativeSeparators(extraction.path())));
-    AuthLog::write(QStringLiteral("ensureGitHubCli: extracting archive with PowerShell=%1.").arg(powershell));
+    const QString extractionPath = QDir::toNativeSeparators(extraction.path());
+    const QString archivePath = QDir::toNativeSeparators(archiveFile.fileName());
+    const QString command = QStringLiteral(
+        "$ErrorActionPreference = 'Stop'; "
+        "Add-Type -AssemblyName System.IO.Compression.FileSystem; "
+        "[System.IO.Compression.ZipFile]::ExtractToDirectory(%1, %2); "
+        "$gh = Join-Path %2 'bin\\gh.exe'; "
+        "if (-not (Test-Path -LiteralPath $gh -PathType Leaf)) { "
+        "  $candidate = Get-ChildItem -LiteralPath %2 -Filter 'gh.exe' -File -Recurse | Select-Object -First 1; "
+        "  if ($candidate) { $gh = $candidate.FullName } "
+        "}; "
+        "if (-not (Test-Path -LiteralPath $gh -PathType Leaf)) { "
+        "  $files = @(Get-ChildItem -LiteralPath %2 -Recurse -File | ForEach-Object { $_.FullName }); "
+        "  throw ('gh.exe missing after extraction. Files: ' + ($files -join '; ')) "
+        "}; "
+        "Write-Output ('GIT_UPDATER_GH=' + $gh)"
+    ).arg(quotePowerShell(archivePath), quotePowerShell(extractionPath));
+    AuthLog::write(QStringLiteral("ensureGitHubCli: extracting archive with PowerShell=%1 | destination=%2.")
+                       .arg(powershell, extractionPath));
     QProcess process;
     process.setProgram(powershell);
     process.setArguments({QStringLiteral("-NoLogo"), QStringLiteral("-NoProfile"),
@@ -527,29 +543,55 @@ QString ensureGitHubCli()
         process.waitForFinished(2000);
         throw std::runtime_error("Распаковка GitHub CLI заняла слишком много времени.");
     }
-    AuthLog::write(QStringLiteral("ensureGitHubCli: PowerShell extraction finished; exitCode=%1 | normalExit=%2.")
+    const QString extractionStdout = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+    const QString extractionStderr = QString::fromUtf8(process.readAllStandardError()).trimmed();
+    AuthLog::write(QStringLiteral("ensureGitHubCli: PowerShell extraction finished; exitCode=%1 | normalExit=%2 | stdout=%3 | stderr=%4")
                        .arg(process.exitCode())
-                       .arg(process.exitStatus() == QProcess::NormalExit));
+                       .arg(process.exitStatus() == QProcess::NormalExit)
+                       .arg(extractionStdout.isEmpty() ? QStringLiteral("[empty]") : extractionStdout)
+                       .arg(extractionStderr.isEmpty() ? QStringLiteral("[empty]") : extractionStderr));
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        QString detail = QString::fromUtf8(process.readAllStandardError()).trimmed();
+        QString detail = extractionStderr;
         if (detail.isEmpty())
-            detail = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+            detail = extractionStdout;
+        if (detail.isEmpty())
+            detail = process.errorString();
         throw std::runtime_error(QString("Не удалось распаковать GitHub CLI: %1").arg(detail).toStdString());
     }
 
     QString extractedExecutable;
     QString extractedLicense;
+    const QString expectedExecutable = QDir(extraction.path()).filePath(QStringLiteral("bin/gh.exe"));
+    const QString rootExecutable = QDir(extraction.path()).filePath(QStringLiteral("gh.exe"));
+    if (QFileInfo(expectedExecutable).isFile())
+        extractedExecutable = expectedExecutable;
+    else if (QFileInfo(rootExecutable).isFile())
+        extractedExecutable = rootExecutable;
+
+    QStringList extractedFiles;
     QDirIterator iterator(extraction.path(), QDir::Files, QDirIterator::Subdirectories);
     while (iterator.hasNext()) {
         const QString path = iterator.next();
         const QString name = QFileInfo(path).fileName();
-        if (name.compare(QStringLiteral("gh.exe"), Qt::CaseInsensitive) == 0)
+        extractedFiles.push_back(QDir::toNativeSeparators(path));
+        if (extractedExecutable.isEmpty() && name.compare(QStringLiteral("gh.exe"), Qt::CaseInsensitive) == 0)
             extractedExecutable = path;
         else if (name.compare(QStringLiteral("LICENSE"), Qt::CaseInsensitive) == 0)
             extractedLicense = path;
     }
+    AuthLog::write(QStringLiteral("ensureGitHubCli: extracted files=%1 | ghPath=%2")
+                       .arg(extractedFiles.join(QStringLiteral("; ")),
+                            extractedExecutable.isEmpty() ? QStringLiteral("[not found]") : extractedExecutable));
     if (extractedExecutable.isEmpty())
-        throw std::runtime_error("В официальном архиве GitHub CLI не найден gh.exe.");
+        throw std::runtime_error(QString("После распаковки GitHub CLI файл gh.exe не найден. Папка: %1 | PowerShell: %2")
+                                     .arg(extractionPath, extractionStdout).toStdString());
+
+    QFile executableCheck(extractedExecutable);
+    if (!executableCheck.open(QIODevice::ReadOnly) || executableCheck.read(2) != QByteArray("MZ")) {
+        executableCheck.close();
+        throw std::runtime_error("Распакованный gh.exe повреждён или не является исполняемым файлом Windows.");
+    }
+    executableCheck.close();
 
     QFile::remove(target);
     if (!QFile::copy(extractedExecutable, target))
