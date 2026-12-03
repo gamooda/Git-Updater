@@ -319,6 +319,21 @@ QTreeWidget::item:selected {
     color: #ffffff;
     background: #1f6feb33;
 }
+QTreeView#repositoryTree::branch {
+    background: transparent;
+}
+QTreeView#repositoryTree::branch:closed:has-children {
+    image: url(:/tree-chevron-right.svg);
+}
+QTreeView#repositoryTree::branch:open:has-children {
+    image: url(:/tree-chevron-down.svg);
+}
+QTreeView#repositoryTree::branch:closed:has-children:hover {
+    image: url(:/tree-chevron-right-hover.svg);
+}
+QTreeView#repositoryTree::branch:open:has-children:hover {
+    image: url(:/tree-chevron-down-hover.svg);
+}
 QHeaderView::section {
     background: #161b22;
     color: #6e7681;
