@@ -20,14 +20,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Qt 6.8.0
+      - name: Install Qt 6.8.0 with QtSvg
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.8.0"
           host: windows
           target: desktop
           arch: win64_msvc2022_64
-          modules: qtsvg
+          archives: qtbase qtsvg
           cache: true
 
       - name: Download GitHub CLI

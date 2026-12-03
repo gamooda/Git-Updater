@@ -422,23 +422,6 @@ QMap<QString, QString> buildDownloadMapping(const QStringList& rawFilePaths, con
         return mapping;
     }
 
-    if (!folders.isEmpty()) {
-        for (const QString& path : files) {
-            QString prefix;
-            for (const QString& folder : folders) {
-                if (folder.isEmpty())
-                    continue;
-                if (path.startsWith(folder + QLatin1Char('/')) && (prefix.isEmpty() || folder.size() > prefix.size()))
-                    prefix = folder;
-            }
-            if (prefix.isEmpty())
-                mapping.insert(path, path.section(QLatin1Char('/'), -1));
-            else
-                mapping.insert(path, prefix.section(QLatin1Char('/'), -1) + QLatin1Char('/') + path.mid(prefix.size() + 1));
-        }
-        return mapping;
-    }
-
     QStringList common;
     const QStringList firstParents = files.first().split(QLatin1Char('/'));
     const qsizetype parentCount = firstParents.size() - 1;

@@ -1379,7 +1379,14 @@ void AppWindow::onTreeItemChanged(QTreeWidgetItem* item, int column)
     const bool folder = item->data(0, FolderRole).toBool();
     const bool checked = item->checkState(0) == Qt::Checked;
     if (folder) {
+        const QString prefix = path + QLatin1Char('/');
         if (checked) {
+            for (auto it = selectedFolders_.begin(); it != selectedFolders_.end();) {
+                if (it->startsWith(prefix))
+                    it = selectedFolders_.erase(it);
+                else
+                    ++it;
+            }
             selectedFolders_.insert(path);
             std::function<void(QTreeWidgetItem*)> collect = [&](QTreeWidgetItem* parent) {
                 for (int i = 0; i < parent->childCount(); ++i) {
@@ -1393,8 +1400,6 @@ void AppWindow::onTreeItemChanged(QTreeWidgetItem* item, int column)
             };
             collect(item);
         } else {
-            selectedFolders_.remove(path);
-            const QString prefix = path + QLatin1Char('/');
             for (auto it = selectedFiles_.begin(); it != selectedFiles_.end();) {
                 if (*it == path || it->startsWith(prefix))
                     it = selectedFiles_.erase(it);
@@ -1402,7 +1407,7 @@ void AppWindow::onTreeItemChanged(QTreeWidgetItem* item, int column)
                     ++it;
             }
             for (auto it = selectedFolders_.begin(); it != selectedFolders_.end();) {
-                if (*it == path || it->startsWith(prefix))
+                if (*it == path || it->startsWith(prefix) || path.startsWith(*it + QLatin1Char('/')))
                     it = selectedFolders_.erase(it);
                 else
                     ++it;
