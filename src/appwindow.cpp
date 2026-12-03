@@ -3,6 +3,7 @@
 #include "backend.h"
 #include "gamemanager.h"
 #include "iconfactory.h"
+#include "authlog.h"
 
 #include <QApplication>
 #include <QByteArray>
@@ -13,6 +14,8 @@
 #include <QComboBox>
 #include <QCompleter>
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QSysInfo>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
@@ -116,15 +119,7 @@ QVariantMap makeError(const QString& message)
 
 void appendAuthLog(const QString& message)
 {
-    const QString directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    if (directory.isEmpty() || !QDir().mkpath(directory))
-        return;
-    QFile file(QDir(directory).filePath(QStringLiteral("auth.log")));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
-        return;
-    const QString line = QStringLiteral("[%1] %2\n")
-        .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs), message);
-    file.write(line.toUtf8());
+    AuthLog::write(message);
 }
 
 QString formatSize(qint64 bytes)
@@ -224,6 +219,16 @@ AppWindow::AppWindow(QWidget* parent)
     : QMainWindow(parent),
       settings_(QStringLiteral("Gamoda"), QStringLiteral("Git-Updater"))
 {
+    appendAuthLog(QStringLiteral("========== APPLICATION START =========="));
+    appendAuthLog(QStringLiteral("Version=%1 | Executable=%2 | ApplicationDir=%3 | WorkingDir=%4 | Qt=%5 | OS=%6 | CPU=%7 | Log=%8")
+                      .arg(QCoreApplication::applicationVersion(),
+                           QCoreApplication::applicationFilePath(),
+                           QCoreApplication::applicationDirPath(),
+                           QDir::currentPath(),
+                           QString::fromLatin1(qVersion()),
+                           QSysInfo::prettyProductName(),
+                           QSysInfo::currentCpuArchitecture(),
+                           AuthLog::filePath()));
     setObjectName(QStringLiteral("mainWindow"));
     setWindowTitle(QStringLiteral("Git-Updater"));
     setWindowFlags(Qt::FramelessWindowHint | Qt::Window);
@@ -382,7 +387,7 @@ QWidget* AppWindow::buildSidebar()
     accountText->addWidget(sidebarAccountDetail_);
     accountRow->addLayout(accountText, 1);
     layout->addWidget(account);
-    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.6"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
+    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.7"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
     return sidebar;
 }
 
@@ -745,7 +750,7 @@ QWidget* AppWindow::buildSettingsPage()
     updateBox->setContentsMargins(15, 14, 15, 14);
     updateBox->setSpacing(9);
     updateBox->addWidget(makeLabel(QStringLiteral("ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ"), QStringLiteral("sectionTitle")));
-    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.6"), QStringLiteral("pageSubtitle"));
+    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.7"), QStringLiteral("pageSubtitle"));
     updateBox->addWidget(updateVersionLabel_);
     updateStatusLabel_ = makeLabel(QStringLiteral("Проверяй обновления GitHub одной кнопкой."), QStringLiteral("muted"), true);
     updateBox->addWidget(updateStatusLabel_);
@@ -1095,6 +1100,10 @@ void AppWindow::runAsync(Task task, Success success, Failure failure)
 
 void AppWindow::initializeAuth()
 {
+    const QString cliPath = Backend::githubCliPath();
+    appendAuthLog(QStringLiteral("initializeAuth: GitHub CLI path=%1 available=%2")
+                      .arg(cliPath.isEmpty() ? QStringLiteral("[not found]") : cliPath,
+                           cliPath.isEmpty() ? QStringLiteral("false") : QStringLiteral("true")));
     if (!Backend::githubCliAvailable()) {
         setStatus(false, QStringLiteral("Не подключён"));
         welcomeStatus_->setText(QStringLiteral("GitHub CLI будет загружен автоматически после нажатия «Подключить GitHub»."));
@@ -1105,15 +1114,23 @@ void AppWindow::initializeAuth()
     setStatus(false, QStringLiteral("Проверка GitHub..."));
     setLoading(true, QStringLiteral("Проверяю сохранённую авторизацию GitHub..."));
     runAsync([]() {
+        appendAuthLog(QStringLiteral("initializeAuth worker: requesting stored GitHub CLI token."));
         const QString token = Backend::githubToken();
+        appendAuthLog(QStringLiteral("initializeAuth worker: token command completed; tokenPresent=%1.")
+                          .arg(!token.isEmpty()));
         const QJsonObject user = Backend::currentUser(token);
-        if (token.isEmpty() || user.value(QStringLiteral("login")).toString().isEmpty())
+        const QString login = user.value(QStringLiteral("login")).toString();
+        appendAuthLog(QStringLiteral("initializeAuth worker: GitHub /user returned login=%1.")
+                          .arg(login.isEmpty() ? QStringLiteral("[empty]") : login));
+        if (token.isEmpty() || login.isEmpty())
             throw std::runtime_error("GitHub не подтвердил сохранённую авторизацию.");
         return QVariantMap{{QStringLiteral("authenticated"), true}};
     }, [this](const QVariantMap&) {
+        appendAuthLog(QStringLiteral("initializeAuth: stored session verified; loading profile."));
         setLoading(false);
         loadProfile();
     }, [this](const QString& error) {
+        appendAuthLog(QStringLiteral("initializeAuth failed: %1").arg(error));
         setLoading(false);
         setStatus(false, QStringLiteral("Не подключён"));
         welcomeStatus_->setText(QStringLiteral("Требуется вход в GitHub. %1").arg(error));
@@ -1153,15 +1170,20 @@ void AppWindow::startLogin()
         if (githubCliPreparing_)
             return;
         githubCliPreparing_ = true;
+        appendAuthLog(QStringLiteral("GitHub CLI is not installed; starting official CLI download and checksum verification."));
         setLoading(true, QStringLiteral("Скачиваю официальный GitHub CLI и проверяю его контрольную сумму... Это требуется только один раз."));
         runAsync([]() {
-            return QVariantMap{{QStringLiteral("path"), Backend::ensureGitHubCli()}};
-        }, [this](const QVariantMap&) {
+            const QString path = Backend::ensureGitHubCli();
+            appendAuthLog(QStringLiteral("GitHub CLI preparation completed: %1").arg(path));
+            return QVariantMap{{QStringLiteral("path"), path}};
+        }, [this](const QVariantMap& result) {
             githubCliPreparing_ = false;
+            appendAuthLog(QStringLiteral("GitHub CLI ready at %1").arg(result.value(QStringLiteral("path")).toString()));
             setLoading(false);
             startLogin();
         }, [this](const QString& error) {
             githubCliPreparing_ = false;
+            appendAuthLog(QStringLiteral("GitHub CLI preparation failed: %1").arg(error));
             setLoading(false);
             showNotice(QStringLiteral("Не удалось подготовить GitHub CLI"), error);
         });
@@ -1173,7 +1195,15 @@ void AppWindow::startLogin()
     loginEnterSent_ = false;
     loginCheckInProgress_ = false;
     ++loginAttemptId_;
-    appendAuthLog(QStringLiteral("Starting device login with GitHub CLI."));
+    const QFileInfo cliInfo(cli);
+    appendAuthLog(QStringLiteral("Starting device login: attempt=%1 | CLI=%2 | exists=%3 | size=%4 | modified=%5 | cwd=%6")
+                      .arg(loginAttemptId_)
+                      .arg(cli)
+                      .arg(cliInfo.exists())
+                      .arg(cliInfo.exists() ? QString::number(cliInfo.size()) : QStringLiteral("0"))
+                      .arg(cliInfo.exists() ? cliInfo.lastModified().toString(Qt::ISODateWithMs) : QStringLiteral("[n/a]"))
+                      .arg(QCoreApplication::applicationDirPath()));
+    appendAuthLog(QStringLiteral("GitHub CLI arguments: auth login --hostname github.com --git-protocol https --web --clipboard=false"));
     const int attempt = loginAttemptId_;
     welcomeStatus_->setText(QStringLiteral("Запрашиваю подтверждение входа в GitHub..."));
     loginProcess_.setProgram(cli);
@@ -1184,16 +1214,25 @@ void AppWindow::startLogin()
     loginProcess_.setProcessChannelMode(QProcess::MergedChannels);
     loginProcess_.setWorkingDirectory(QCoreApplication::applicationDirPath());
     disconnect(&loginProcess_, nullptr, this, nullptr);
-    connect(&loginProcess_, &QProcess::started, this, []() {
-        appendAuthLog(QStringLiteral("GitHub CLI process started."));
+    connect(&loginProcess_, &QProcess::started, this, [this]() {
+        appendAuthLog(QStringLiteral("GitHub CLI process started: pid=%1 | state=%2 | program=%3 | workingDirectory=%4")
+                          .arg(loginProcess_.processId())
+                          .arg(static_cast<int>(loginProcess_.state()))
+                          .arg(loginProcess_.program())
+                          .arg(loginProcess_.workingDirectory()));
     });
     connect(&loginProcess_, &QProcess::readyReadStandardOutput, this, &AppWindow::readLoginOutput);
     connect(&loginProcess_, &QProcess::finished, this, [this, attempt](int exitCode, QProcess::ExitStatus exitStatus) {
         if (attempt != loginAttemptId_)
             return;
         readLoginOutput();
-        appendAuthLog(QStringLiteral("GitHub CLI process finished: exitCode=%1 normalExit=%2.")
-                          .arg(exitCode).arg(exitStatus == QProcess::NormalExit));
+        appendAuthLog(QStringLiteral("GitHub CLI process finished: exitCode=%1 normalExit=%2 | state=%3 | outputChars=%4 | deviceCodeDetected=%5 | enterSent=%6")
+                          .arg(exitCode)
+                          .arg(exitStatus == QProcess::NormalExit)
+                          .arg(static_cast<int>(loginProcess_.state()))
+                          .arg(loginOutput_.size())
+                          .arg(!loginCode_.isEmpty())
+                          .arg(loginEnterSent_));
         if (exitStatus != QProcess::NormalExit || exitCode != 0) {
             QString detail = loginOutput_.trimmed();
             if (detail.isEmpty())
@@ -1208,10 +1247,13 @@ void AppWindow::startLogin()
                 checkLoginStatus();
         });
     });
-    connect(&loginProcess_, &QProcess::errorOccurred, this, [this, attempt](QProcess::ProcessError) {
+    connect(&loginProcess_, &QProcess::errorOccurred, this, [this, attempt](QProcess::ProcessError processError) {
         if (attempt != loginAttemptId_)
             return;
-        appendAuthLog(QStringLiteral("GitHub CLI process error: %1").arg(loginProcess_.errorString()));
+        appendAuthLog(QStringLiteral("GitHub CLI process error: type=%1 | state=%2 | error=%3")
+                          .arg(static_cast<int>(processError))
+                          .arg(static_cast<int>(loginProcess_.state()))
+                          .arg(loginProcess_.errorString()));
         const QString error = QStringLiteral("Не удалось запустить GitHub CLI: %1").arg(loginProcess_.errorString());
         welcomeStatus_->setText(error);
         modalStatus_->setText(error);
@@ -1239,12 +1281,16 @@ void AppWindow::startLogin()
     modalCode_->show();
     modalStatus_->setText(QStringLiteral("Запрашиваю код подтверждения..."));
     modalStatus_->show();
+    appendAuthLog(QStringLiteral("Starting QProcess with ReadWrite channels; processStateBeforeStart=%1.")
+                      .arg(static_cast<int>(loginProcess_.state())));
     loginProcess_.start(QIODevice::ReadWrite);
     loginTimer_.start();
     QTimer::singleShot(12000, this, [this, attempt]() {
         if (attempt != loginAttemptId_ || !modalOverlay_->isVisible() || !loginCode_.isEmpty())
             return;
         if (loginProcess_.state() == QProcess::NotRunning) {
+            appendAuthLog(QStringLiteral("12-second device-code timeout: CLI is not running; outputChars=%1.")
+                              .arg(loginOutput_.size()));
             const QString detail = loginOutput_.trimmed().isEmpty()
                 ? QStringLiteral("GitHub CLI завершился, не выдав код подтверждения.")
                 : loginOutput_.trimmed().right(500);
@@ -1252,6 +1298,10 @@ void AppWindow::startLogin()
             modalStatus_->setText(QStringLiteral("GitHub CLI не выдал код подтверждения. Закрой окно и повтори подключение."));
             modalStatus_->show();
         } else {
+            appendAuthLog(QStringLiteral("12-second device-code timeout: CLI still running; state=%1 | outputChars=%2 | codeDetected=%3.")
+                              .arg(static_cast<int>(loginProcess_.state()))
+                              .arg(loginOutput_.size())
+                              .arg(!loginCode_.isEmpty()));
             modalStatus_->setText(QStringLiteral("Ожидаю код от GitHub CLI. После появления он автоматически скопируется, а браузер откроется сам."));
             modalStatus_->show();
         }
@@ -1263,6 +1313,9 @@ void AppWindow::readLoginOutput()
     const QByteArray data = loginProcess_.readAllStandardOutput();
     if (data.isEmpty())
         return;
+    appendAuthLog(QStringLiteral("GitHub CLI output chunk: bytes=%1 | text=%2")
+                      .arg(data.size())
+                      .arg(QString::fromUtf8(data).trimmed()));
     loginOutput_ += QString::fromUtf8(data);
     QString visibleOutput = loginOutput_;
     visibleOutput.remove(QRegularExpression(QStringLiteral("\\x1B\\[[0-?]*[ -/]*[@-~]")));
@@ -1285,16 +1338,33 @@ void AppWindow::readLoginOutput()
     const bool enterPrompt = visibleOutput.contains(QStringLiteral("Press Enter"), Qt::CaseInsensitive);
     const bool deviceUrl = visibleOutput.contains(QStringLiteral("github.com/login/device"), Qt::CaseInsensitive);
     const bool browserFailed = visibleOutput.contains(QStringLiteral("Failed opening a web browser"), Qt::CaseInsensitive);
+    appendAuthLog(QStringLiteral("GitHub CLI output markers: deviceCode=%1 | enterPrompt=%2 | deviceUrl=%3 | browserFailed=%4 | processState=%5")
+                      .arg(!loginCode_.isEmpty())
+                      .arg(enterPrompt)
+                      .arg(deviceUrl)
+                      .arg(browserFailed)
+                      .arg(static_cast<int>(loginProcess_.state())));
 
     if (enterPrompt && !loginEnterSent_ && loginProcess_.state() != QProcess::NotRunning) {
         const qint64 accepted = loginProcess_.write("\n");
         if (accepted > 0) {
             loginEnterSent_ = true;
-            loginProcess_.waitForBytesWritten(1000);
-            appendAuthLog(QStringLiteral("Sent Enter to GitHub CLI after detecting its browser prompt."));
+            const bool bytesWritten = loginProcess_.waitForBytesWritten(1000);
+            appendAuthLog(QStringLiteral("Enter queued for GitHub CLI: acceptedBytes=%1 | waitForBytesWritten=%2 | bytesStillQueued=%3 | processError=%4")
+                              .arg(accepted)
+                              .arg(bytesWritten)
+                              .arg(loginProcess_.bytesToWrite())
+                              .arg(loginProcess_.errorString()));
         } else {
-            appendAuthLog(QStringLiteral("Could not send Enter to GitHub CLI: %1").arg(loginProcess_.errorString()));
+            appendAuthLog(QStringLiteral("Could not queue Enter for GitHub CLI: acceptedBytes=%1 | state=%2 | error=%3")
+                              .arg(accepted)
+                              .arg(static_cast<int>(loginProcess_.state()))
+                              .arg(loginProcess_.errorString()));
         }
+    } else if (enterPrompt && loginEnterSent_) {
+        appendAuthLog(QStringLiteral("GitHub CLI browser prompt detected again; Enter was already sent."));
+    } else if (enterPrompt) {
+        appendAuthLog(QStringLiteral("GitHub CLI browser prompt detected after process stopped; Enter was not sent."));
     }
 
     if (enterPrompt && !loginBrowserOpened_) {
@@ -1304,7 +1374,9 @@ void AppWindow::readLoginOutput()
     } else if (deviceUrl && (!loginBrowserOpened_ || browserFailed)) {
         loginBrowserOpened_ = true;
         const bool opened = QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/login/device")));
-        appendAuthLog(QStringLiteral("Opened GitHub device page manually: %1.").arg(opened));
+        appendAuthLog(QStringLiteral("Opened GitHub device page manually: success=%1 | processState=%2.")
+                          .arg(opened)
+                          .arg(static_cast<int>(loginProcess_.state())));
         if (!opened) {
             modalStatus_->setText(QStringLiteral("Не удалось открыть браузер автоматически. Перейди на github.com/login/device вручную."));
             modalStatus_->show();
@@ -1319,7 +1391,18 @@ void AppWindow::checkLoginStatus()
     loginCheckInProgress_ = true;
     const int attempt = loginAttemptId_;
     runAsync([]() {
-        return QVariantMap{{QStringLiteral("authenticated"), Backend::githubAuthenticated(4000)}};
+        QElapsedTimer timer;
+        timer.start();
+        QString diagnostic;
+        const bool authenticated = Backend::githubAuthenticated(4000, &diagnostic);
+        appendAuthLog(QStringLiteral("gh auth status check completed: authenticated=%1 | elapsedMs=%2 | processDiagnostic=%3")
+                          .arg(authenticated)
+                          .arg(timer.elapsed())
+                          .arg(diagnostic.isEmpty() ? QStringLiteral("[none]") : diagnostic));
+        return QVariantMap{
+            {QStringLiteral("authenticated"), authenticated},
+            {QStringLiteral("diagnostic"), diagnostic}
+        };
     }, [this, attempt](const QVariantMap& result) {
         if (attempt != loginAttemptId_)
             return;
@@ -1339,7 +1422,8 @@ void AppWindow::checkLoginStatus()
             modalStatus_->setText(detail.right(420));
             modalStatus_->show();
             welcomeStatus_->setText(QStringLiteral("Авторизация не завершена. Повтори подключение к GitHub."));
-            appendAuthLog(QStringLiteral("GitHub CLI exited without a valid authenticated session."));
+            appendAuthLog(QStringLiteral("GitHub CLI exited without a valid authenticated session. Last process output chars=%1.")
+                              .arg(loginOutput_.size()));
         }
     }, [this, attempt](const QString& error) {
         if (attempt != loginAttemptId_)
@@ -1357,7 +1441,7 @@ void AppWindow::checkLoginStatus()
             modalStatus_->setText(detail.right(420));
             modalStatus_->show();
             welcomeStatus_->setText(QStringLiteral("Не удалось проверить авторизацию: %1").arg(error));
-            appendAuthLog(QStringLiteral("GitHub auth status check failed: %1").arg(error));
+            appendAuthLog(QStringLiteral("GitHub auth status async task failed: %1").arg(error));
         }
     });
 }
@@ -1365,7 +1449,7 @@ void AppWindow::checkLoginStatus()
 void AppWindow::finishLogin()
 {
     loginTimer_.stop();
-    appendAuthLog(QStringLiteral("GitHub authentication confirmed."));
+    appendAuthLog(QStringLiteral("GitHub authentication confirmed; stopping device login process and starting profile load."));
     ++loginAttemptId_;
     if (loginProcess_.state() == QProcess::Running)
         loginProcess_.terminate();
@@ -1376,7 +1460,11 @@ void AppWindow::finishLogin()
 void AppWindow::cancelLogin()
 {
     loginTimer_.stop();
-    appendAuthLog(QStringLiteral("User cancelled GitHub login."));
+    appendAuthLog(QStringLiteral("User cancelled GitHub login; processState=%1 | outputChars=%2 | deviceCodeDetected=%3 | enterSent=%4.")
+                      .arg(static_cast<int>(loginProcess_.state()))
+                      .arg(loginOutput_.size())
+                      .arg(!loginCode_.isEmpty())
+                      .arg(loginEnterSent_));
     ++loginAttemptId_;
     loginCheckInProgress_ = false;
     if (loginProcess_.state() == QProcess::Running) {
@@ -1400,10 +1488,21 @@ void AppWindow::loadProfile()
     setStatus(false, QStringLiteral("Загрузка профиля..."));
     if (mainStatus_)
         mainStatus_->setText(QStringLiteral("Получаю список репозиториев GitHub..."));
+    appendAuthLog(QStringLiteral("loadProfile: starting GitHub token, profile and repository requests."));
     runAsync([]() {
+        appendAuthLog(QStringLiteral("loadProfile worker: requesting token through GitHub CLI."));
         const QString token = Backend::githubToken();
+        appendAuthLog(QStringLiteral("loadProfile worker: token retrieved; tokenPresent=%1.")
+                          .arg(!token.isEmpty()));
+        appendAuthLog(QStringLiteral("loadProfile worker: requesting GitHub /user."));
         const QJsonObject user = Backend::currentUser(token);
+        const QString login = user.value(QStringLiteral("login")).toString();
+        appendAuthLog(QStringLiteral("loadProfile worker: /user completed; login=%1.")
+                          .arg(login.isEmpty() ? QStringLiteral("[empty]") : login));
+        appendAuthLog(QStringLiteral("loadProfile worker: requesting repository list."));
         const QJsonArray repositories = Backend::repositories(token);
+        appendAuthLog(QStringLiteral("loadProfile worker: repository request completed; count=%1.")
+                          .arg(repositories.size()));
         return QVariantMap{
             {QStringLiteral("token"), token},
             {QStringLiteral("user"), user.toVariantMap()},
@@ -1415,6 +1514,9 @@ void AppWindow::loadProfile()
         user_ = QJsonObject::fromVariantMap(result.value(QStringLiteral("user")).toMap());
         repositories_ = QJsonArray::fromVariantList(result.value(QStringLiteral("repositories")).toList());
         const QString username = user_.value(QStringLiteral("login")).toString();
+        appendAuthLog(QStringLiteral("loadProfile succeeded: account=%1 | repositories=%2.")
+                          .arg(username)
+                          .arg(repositories_.size()));
         sidebarUsername_->setText(username);
         setStatus(true, QStringLiteral("Аккаунт подключён"));
         settingsAccount_->setText(username + QStringLiteral(" · Подключено"));
@@ -1447,6 +1549,7 @@ void AppWindow::loadProfile()
             });
         }
     }, [this](const QString& message) {
+        appendAuthLog(QStringLiteral("loadProfile failed: %1").arg(message));
         token_.clear();
         user_ = {};
         setStatus(false, QStringLiteral("Не подключён"));
@@ -2593,7 +2696,7 @@ void AppWindow::checkForUpdates()
     updateCheckButton_->setEnabled(false);
     updateActionButton_->setEnabled(false);
     runAsync([]() {
-        return Backend::checkLatestRelease(QStringLiteral("0.4.6"));
+        return Backend::checkLatestRelease(QStringLiteral("0.4.7"));
     }, [this](const QVariantMap& result) {
         updateCheckFinished(result);
     }, [this](const QString& error) {
@@ -2622,7 +2725,7 @@ void AppWindow::updateCheckFinished(const QVariantMap& result)
         updateTitleButton_->show();
     } else {
         updatePhase_ = QStringLiteral("up_to_date");
-        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.6."));
+        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.7."));
         updateDetailLabel_->setText(result.value(QStringLiteral("release_url")).toString());
         updateActionButton_->setText(QStringLiteral("Нет обновлений"));
         updateActionButton_->setEnabled(false);

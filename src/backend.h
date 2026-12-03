@@ -17,7 +17,7 @@ using Progress = std::function<void(int, int, const QString&)>;
 QString githubCliPath();
 bool githubCliAvailable();
 QString ensureGitHubCli();
-bool githubAuthenticated(int timeoutMs = 4000);
+bool githubAuthenticated(int timeoutMs = 4000, QString* diagnostic = nullptr);
 QString githubToken();
 bool githubLogout(const QString& username, QString* error = nullptr);
 QJsonObject currentUser(const QString& token);

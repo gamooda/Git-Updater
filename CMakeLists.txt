@@ -13,6 +13,7 @@ qt_add_executable(Git-Updater WIN32
     src/main.cpp src/backend.cpp src/backend.h
     src/gamemanager.cpp src/gamemanager.h
     src/appwindow.cpp src/appwindow.h
+    src/authlog.cpp src/authlog.h
     src/iconfactory.cpp src/iconfactory.h
     resources/resources.qrc
 )
@@ -34,7 +35,7 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-    qt_add_executable(Git-Updater-Tests tests/test_backend.cpp src/backend.cpp src/backend.h src/gamemanager.cpp src/gamemanager.h)
+    qt_add_executable(Git-Updater-Tests tests/test_backend.cpp src/backend.cpp src/backend.h src/gamemanager.cpp src/gamemanager.h src/authlog.cpp src/authlog.h)
     target_include_directories(Git-Updater-Tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(Git-Updater-Tests PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Test)
     add_test(NAME Git-Updater-Tests COMMAND Git-Updater-Tests)

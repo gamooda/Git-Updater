@@ -4,12 +4,24 @@
 
 #include "backend.h"
 #include "gamemanager.h"
+#include "authlog.h"
 
 class BackendTests final : public QObject
 {
     Q_OBJECT
 
 private slots:
+    void authLogRedactsDeviceCodesAndTokens()
+    {
+        const QString raw = QStringLiteral("code=AB12-CD34 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789 Authorization: Bearer github_pat_abcdefghijklmnopqrstuvwxyz0123456789");
+        const QString safe = AuthLog::redact(raw);
+        QVERIFY(!safe.contains(QStringLiteral("AB12-CD34")));
+        QVERIFY(!safe.contains(QStringLiteral("ghp_abcdefghijklmnopqrstuvwxyz")));
+        QVERIFY(!safe.contains(QStringLiteral("github_pat_abcdefghijklmnopqrstuvwxyz")));
+        QVERIFY(safe.contains(QStringLiteral("[DEVICE_CODE_REDACTED]")));
+        QVERIFY(safe.contains(QStringLiteral("[TOKEN_REDACTED]")));
+    }
+
     void safeRelativePaths()
     {
         QVERIFY(Backend::isSafeRelativePath(QStringLiteral("lua/weapons/weapon.lua")));

@@ -88,13 +88,13 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.6
-          name: Git-Updater 0.4.6 - C++ / Qt 6
+          tag_name: v0.4.7
+          name: Git-Updater 0.4.7 - C++ / Qt 6
           target_commitish: main
           make_latest: true
           overwrite_files: true
           body: |
-            ## Git-Updater 0.4.6 — native C++ edition
+            ## Git-Updater 0.4.7 — native C++ edition
 
             - Переписано на C++17 и Qt 6 Widgets.
             - Сохранён тёмный интерфейс Git-Updater и SVG-иконки.
@@ -120,6 +120,9 @@ jobs:
             - Исправлены слои модальных окон авторизации, размеры текста загрузки GitHub CLI и отображение ошибок запуска.
             - Основное окно заблокировано до проверки токена через GitHub API и полной загрузки профиля; ошибки и отмена входа не снимают блокировку.
             - Исправлена гонка Qt-событий при чтении device code и отправке Enter в GitHub CLI; проверка статуса входа возвращена к gh auth status.
+            - Диагностический лог GitHub OAuth создаётся рядом с EXE; если запись запрещена, используется папка данных пользователя.
+            - Подробно записываются вывод GitHub CLI, параметры и состояние процесса, отправка Enter, проверки gh auth status, ответы GitHub API и загрузка профиля.
+            - Device codes и GitHub tokens автоматически удаляются из логов.
           files: |
             dist/Git-Updater.exe
             Git-Updater-Windows-x64.zip

@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "authlog.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -31,7 +32,7 @@
 #endif
 
 #ifndef APP_VERSION
-#define APP_VERSION "0.4.3"
+#define APP_VERSION "0.4.7"
 #endif
 
 #ifndef APP_REPOSITORY
@@ -85,6 +86,22 @@ QByteArray networkRequest(const QUrl& url,
     const QNetworkReply::NetworkError networkError = reply->error();
     const QString networkMessage = reply->errorString();
     reply->deleteLater();
+
+    const QString requestPath = url.path();
+    if (url.host().compare(QStringLiteral("api.github.com"), Qt::CaseInsensitive) == 0
+        && (requestPath == QStringLiteral("/user") || requestPath.startsWith(QStringLiteral("/user/repos")))) {
+        QString apiMessage;
+        const QJsonDocument responseDocument = QJsonDocument::fromJson(data);
+        if (responseDocument.isObject())
+            apiMessage = responseDocument.object().value(QStringLiteral("message")).toString();
+        AuthLog::write(QStringLiteral("GitHub API response: GET %1 | httpStatus=%2 | networkError=%3 | networkMessage=%4 | bytes=%5 | apiMessage=%6")
+                           .arg(requestPath)
+                           .arg(status)
+                           .arg(static_cast<int>(networkError))
+                           .arg(networkMessage)
+                           .arg(data.size())
+                           .arg(apiMessage.isEmpty() ? QStringLiteral("[none]") : apiMessage));
+    }
 
     if (status == 401)
         throw std::runtime_error("GitHub отклонил авторизацию. Переподключи аккаунт.");
@@ -276,9 +293,13 @@ bool githubCliAvailable()
 
 QString ensureGitHubCli()
 {
+    AuthLog::write(QStringLiteral("ensureGitHubCli: checking cached GitHub CLI."));
     const QString existing = githubCliPath();
-    if (!existing.isEmpty())
+    if (!existing.isEmpty()) {
+        AuthLog::write(QStringLiteral("ensureGitHubCli: cached CLI found at %1.").arg(existing));
         return existing;
+    }
+    AuthLog::write(QStringLiteral("ensureGitHubCli: no cached CLI found; requesting latest official release metadata."));
 
     const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     const QString cliDirectory = QDir(appData).filePath(QStringLiteral("vendor/gh"));
@@ -300,12 +321,17 @@ QString ensureGitHubCli()
     }
     const QString archiveName = archiveAsset.value(QStringLiteral("name")).toString();
     const QString archiveUrl = archiveAsset.value(QStringLiteral("browser_download_url")).toString();
+    AuthLog::write(QStringLiteral("ensureGitHubCli: releaseTag=%1 | archive=%2 | checksumAssetFound=%3")
+                       .arg(release.value(QStringLiteral("tag_name")).toString(),
+                            archiveName,
+                            !checksumAsset.isEmpty() ? QStringLiteral("true") : QStringLiteral("false")));
     const QString checksumUrl = checksumAsset.value(QStringLiteral("browser_download_url")).toString();
     const qint64 archiveSize = archiveAsset.value(QStringLiteral("size")).toVariant().toLongLong();
     if (archiveName.isEmpty() || archiveUrl.isEmpty() || checksumUrl.isEmpty()
         || archiveSize <= 0 || archiveSize > 60 * 1024 * 1024)
         throw std::runtime_error("Не удалось найти официальный архив GitHub CLI для Windows x64.");
 
+    AuthLog::write(QStringLiteral("ensureGitHubCli: downloading official checksum list."));
     const QByteArray checksumData = networkRequest(QUrl(safeReleaseUrl(checksumUrl)), {}, "text/plain", 45000);
     QString expectedHash;
     const QRegularExpression hashPattern(QStringLiteral("^([0-9a-fA-F]{64})\\s+\\*?") + QRegularExpression::escape(archiveName) + QStringLiteral("\\s*$"),
@@ -316,13 +342,16 @@ QString ensureGitHubCli()
     if (expectedHash.isEmpty())
         throw std::runtime_error("Официальный файл контрольных сумм GitHub CLI не содержит запись для Windows x64.");
 
+    AuthLog::write(QStringLiteral("ensureGitHubCli: downloading official Windows x64 archive."));
     const QByteArray archive = networkRequest(QUrl(safeReleaseUrl(archiveUrl)), {}, "application/octet-stream", 120000);
+    AuthLog::write(QStringLiteral("ensureGitHubCli: archive downloaded; sizeBytes=%1.").arg(archive.size()));
     if (archive.size() < 4 || archive.size() > 60 * 1024 * 1024 || !archive.startsWith("PK"))
         throw std::runtime_error("Скачанный архив GitHub CLI повреждён.");
 
     const QByteArray actualHash = QCryptographicHash::hash(archive, QCryptographicHash::Sha256).toHex();
     if (actualHash.compare(expectedHash.toLatin1(), Qt::CaseInsensitive) != 0)
         throw std::runtime_error("Контрольная сумма GitHub CLI не совпадает. Файл отклонён.");
+    AuthLog::write(QStringLiteral("ensureGitHubCli: SHA-256 verified successfully."));
 
     QTemporaryDir extraction(QDir(cliDirectory).filePath(QStringLiteral("extract-XXXXXX")));
     if (!extraction.isValid())
@@ -350,6 +379,7 @@ QString ensureGitHubCli()
     const QString command = QStringLiteral("Expand-Archive -LiteralPath %1 -DestinationPath %2 -Force")
         .arg(quotePowerShell(QDir::toNativeSeparators(archiveFile.fileName())),
              quotePowerShell(QDir::toNativeSeparators(extraction.path())));
+    AuthLog::write(QStringLiteral("ensureGitHubCli: extracting archive with PowerShell=%1.").arg(powershell));
     QProcess process;
     process.setProgram(powershell);
     process.setArguments({QStringLiteral("-NoLogo"), QStringLiteral("-NoProfile"),
@@ -363,6 +393,9 @@ QString ensureGitHubCli()
         process.waitForFinished(2000);
         throw std::runtime_error("Распаковка GitHub CLI заняла слишком много времени.");
     }
+    AuthLog::write(QStringLiteral("ensureGitHubCli: PowerShell extraction finished; exitCode=%1 | normalExit=%2.")
+                       .arg(process.exitCode())
+                       .arg(process.exitStatus() == QProcess::NormalExit));
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
         QString detail = QString::fromUtf8(process.readAllStandardError()).trimmed();
         if (detail.isEmpty())
@@ -387,6 +420,7 @@ QString ensureGitHubCli()
     QFile::remove(target);
     if (!QFile::copy(extractedExecutable, target))
         throw std::runtime_error("Не удалось установить GitHub CLI в папку данных пользователя.");
+    AuthLog::write(QStringLiteral("ensureGitHubCli: installed gh.exe at %1.").arg(target));
     if (!extractedLicense.isEmpty()) {
         const QString licenseTarget = QDir(cliDirectory).filePath(QStringLiteral("LICENSE-GITHUB-CLI.txt"));
         QFile::remove(licenseTarget);
@@ -395,21 +429,34 @@ QString ensureGitHubCli()
     return QFileInfo(target).absoluteFilePath();
 }
 
-bool githubAuthenticated(int timeoutMs)
+bool githubAuthenticated(int timeoutMs, QString* diagnostic)
 {
-    if (!githubCliAvailable())
+    if (!githubCliAvailable()) {
+        if (diagnostic)
+            *diagnostic = QStringLiteral("GitHub CLI executable was not found.");
         return false;
+    }
     try {
         runCli({QStringLiteral("auth"), QStringLiteral("status"), QStringLiteral("--hostname"), QStringLiteral("github.com")}, timeoutMs);
+        if (diagnostic)
+            *diagnostic = QStringLiteral("gh auth status returned exit code 0.");
         return true;
-    } catch (...) {
+    } catch (const std::exception& exception) {
+        const QString detail = QString::fromUtf8(exception.what());
+        if (diagnostic)
+            *diagnostic = detail;
         return false;
     }
 }
 
 QString githubToken()
 {
-    return runCli({QStringLiteral("auth"), QStringLiteral("token"), QStringLiteral("--hostname"), QStringLiteral("github.com")}, 15000);
+    AuthLog::write(QStringLiteral("GitHub CLI: requesting auth token; token content will not be logged."));
+    const QString token = runCli({QStringLiteral("auth"), QStringLiteral("token"), QStringLiteral("--hostname"), QStringLiteral("github.com")}, 15000);
+    AuthLog::write(QStringLiteral("GitHub CLI: auth token command completed; tokenPresent=%1 | tokenLength=%2.")
+                       .arg(!token.isEmpty())
+                       .arg(token.size()));
+    return token;
 }
 
 bool githubLogout(const QString& username, QString* error)
@@ -429,11 +476,17 @@ bool githubLogout(const QString& username, QString* error)
 
 QJsonObject currentUser(const QString& token)
 {
-    return jsonRequest(QUrl(apiRoot() + QStringLiteral("/user")), token).object();
+    AuthLog::write(QStringLiteral("GitHub API: requesting authenticated user profile."));
+    const QJsonObject user = jsonRequest(QUrl(apiRoot() + QStringLiteral("/user")), token).object();
+    AuthLog::write(QStringLiteral("GitHub API: user profile parsed; login=%1 | id=%2.")
+                       .arg(user.value(QStringLiteral("login")).toString(),
+                            user.value(QStringLiteral("id")).toVariant().toString()));
+    return user;
 }
 
 QJsonArray repositories(const QString& token)
 {
+    AuthLog::write(QStringLiteral("GitHub API: requesting repositories visible to authenticated user."));
     QJsonArray result;
     int page = 1;
     while (true) {
@@ -454,6 +507,8 @@ QJsonArray repositories(const QString& token)
             break;
         ++page;
     }
+    AuthLog::write(QStringLiteral("GitHub API: repository listing completed; count=%1.")
+                       .arg(result.size()));
     return result;
 }
 
