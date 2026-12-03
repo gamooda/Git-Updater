@@ -492,10 +492,15 @@ QString ensureGitHubCli()
     if (!extraction.isValid())
         throw std::runtime_error("Не удалось создать временную папку для распаковки GitHub CLI.");
 
-    QTemporaryFile archiveFile(QDir::tempPath() + QStringLiteral("/Git-Updater-gh-XXXXXX.zip"));
-    if (!archiveFile.open() || archiveFile.write(archive) != archive.size())
-        throw std::runtime_error("Не удалось сохранить архив GitHub CLI.");
-    archiveFile.close();
+    const QString archiveFilePath = [&]() {
+        QTemporaryFile archiveFile(QDir::tempPath() + QStringLiteral("/Git-Updater-gh-XXXXXX.zip"));
+        if (!archiveFile.open() || archiveFile.write(archive) != archive.size() || !archiveFile.flush())
+            throw std::runtime_error("Не удалось сохранить архив GitHub CLI.");
+        const QString path = archiveFile.fileName();
+        archiveFile.setAutoRemove(false);
+        archiveFile.close();
+        return path;
+    }();
 
     QString powershell = QStandardPaths::findExecutable(QStringLiteral("powershell.exe"));
     if (powershell.isEmpty()) {
@@ -504,19 +509,29 @@ QString ensureGitHubCli()
         if (QFileInfo(candidate).isFile())
             powershell = candidate;
     }
-    if (powershell.isEmpty())
+    if (powershell.isEmpty()) {
+        QFile::remove(archiveFilePath);
         throw std::runtime_error("Windows PowerShell не найден. Не удалось распаковать GitHub CLI.");
+    }
 
     auto quotePowerShell = [](QString value) {
         value.replace(QLatin1Char(39), QStringLiteral("''"));
         return QLatin1Char(39) + value + QLatin1Char(39);
     };
     const QString extractionPath = QDir::toNativeSeparators(extraction.path());
-    const QString archivePath = QDir::toNativeSeparators(archiveFile.fileName());
+    const QString nativeArchivePath = QDir::toNativeSeparators(archiveFilePath);
     const QString command = QStringLiteral(
         "$ErrorActionPreference = 'Stop'; "
         "Add-Type -AssemblyName System.IO.Compression.FileSystem; "
-        "[System.IO.Compression.ZipFile]::ExtractToDirectory(%1, %2); "
+        "$attempt = 0; "
+        "while ($true) { "
+        "  try { [System.IO.Compression.ZipFile]::ExtractToDirectory(%1, %2); break } "
+        "  catch { "
+        "    $message = $_.Exception.ToString(); "
+        "    if ($attempt -ge 7 -or $message -notmatch 'being used by another process|used by another process') { throw }; "
+        "    $attempt++; Start-Sleep -Milliseconds 500 "
+        "  } "
+        "}; "
         "$gh = Join-Path %2 'bin\\gh.exe'; "
         "if (-not (Test-Path -LiteralPath $gh -PathType Leaf)) { "
         "  $candidate = Get-ChildItem -LiteralPath %2 -Filter 'gh.exe' -File -Recurse | Select-Object -First 1; "
@@ -527,7 +542,7 @@ QString ensureGitHubCli()
         "  throw ('gh.exe missing after extraction. Files: ' + ($files -join '; ')) "
         "}; "
         "Write-Output ('GIT_UPDATER_GH=' + $gh)"
-    ).arg(quotePowerShell(archivePath), quotePowerShell(extractionPath));
+    ).arg(quotePowerShell(nativeArchivePath), quotePowerShell(extractionPath));
     AuthLog::write(QStringLiteral("ensureGitHubCli: extracting archive with PowerShell=%1 | destination=%2.")
                        .arg(powershell, extractionPath));
     QProcess process;
@@ -536,15 +551,20 @@ QString ensureGitHubCli()
                           QStringLiteral("-NonInteractive"), QStringLiteral("-ExecutionPolicy"),
                           QStringLiteral("Bypass"), QStringLiteral("-Command"), command});
     process.start();
-    if (!process.waitForStarted(10000))
-        throw std::runtime_error(QString("Не удалось запустить PowerShell: %1").arg(process.errorString()).toStdString());
+    if (!process.waitForStarted(10000)) {
+        const QString error = process.errorString();
+        QFile::remove(archiveFilePath);
+        throw std::runtime_error(QString("Не удалось запустить PowerShell: %1").arg(error).toStdString());
+    }
     if (!process.waitForFinished(120000)) {
         process.kill();
         process.waitForFinished(2000);
+        QFile::remove(archiveFilePath);
         throw std::runtime_error("Распаковка GitHub CLI заняла слишком много времени.");
     }
     const QString extractionStdout = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
     const QString extractionStderr = QString::fromUtf8(process.readAllStandardError()).trimmed();
+    QFile::remove(archiveFilePath);
     AuthLog::write(QStringLiteral("ensureGitHubCli: PowerShell extraction finished; exitCode=%1 | normalExit=%2 | stdout=%3 | stderr=%4")
                        .arg(process.exitCode())
                        .arg(process.exitStatus() == QProcess::NormalExit)
