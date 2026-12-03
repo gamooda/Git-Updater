@@ -139,6 +139,7 @@ private:
     QString loginCode_;
     bool loginCheckInProgress_ = false;
     bool loginBrowserOpened_ = false;
+    bool loginEnterSent_ = false;
     int loginAttemptId_ = 0;
     QString token_;
     QJsonObject user_;
