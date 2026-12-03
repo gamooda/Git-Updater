@@ -755,6 +755,7 @@ QWidget* AppWindow::buildRepositoryPage()
     fileLayout->addLayout(toolbar);
 
     tree_ = new QTreeWidget;
+    tree_->setObjectName(QStringLiteral("repositoryTree"));
     tree_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     tree_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     tree_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
