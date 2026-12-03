@@ -45,7 +45,7 @@ Installation findInstallation(const QString& addonsFolder)
     if (raw.startsWith(QLatin1Char('"')) && raw.endsWith(QLatin1Char('"')) && raw.size() >= 2)
         raw = raw.mid(1, raw.size() - 2);
     if (raw.isEmpty())
-        throw std::runtime_error("Укажи путь к папке .../garrysmod/addons.");
+        throw std::runtime_error("Укажи путь к конечной папке addons: GarrysMod/garrysmod/addons.");
 
     const QFileInfo addonsInfo(raw);
     if (!addonsInfo.exists() || !addonsInfo.isDir())
@@ -54,7 +54,7 @@ Installation findInstallation(const QString& addonsFolder)
     const QDir addonsDir(addons);
     if (addonsDir.dirName().compare(QStringLiteral("addons"), Qt::CaseInsensitive) != 0
         || QFileInfo(addonsDir.absolutePath()).dir().dirName().compare(QStringLiteral("garrysmod"), Qt::CaseInsensitive) != 0) {
-        throw std::runtime_error("Нужна именно папка GarrysMod/garrysmod/addons.");
+        throw std::runtime_error("Выбери именно конечную папку addons: GarrysMod/garrysmod/addons. Не выбирай родительскую папку garrysmod.");
     }
 
     QDir rootDirectory(addons);

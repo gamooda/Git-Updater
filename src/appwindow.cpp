@@ -479,7 +479,7 @@ QWidget* AppWindow::buildSidebar()
     accountText->addWidget(sidebarAccountDetail_);
     accountRow->addLayout(accountText, 1);
     layout->addWidget(account);
-    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.10"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
+    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.11"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
     return sidebar;
 }
 
@@ -500,7 +500,8 @@ QWidget* AppWindow::buildGamePage()
     installBox->setContentsMargins(14, 13, 14, 13);
     installBox->setSpacing(8);
     installBox->addWidget(makeLabel(QStringLiteral("ПАПКА ИГРЫ"), QStringLiteral("sectionTitle")));
-    installBox->addWidget(makeLabel(QStringLiteral("Выбери именно папку addons внутри garrysmod. Приложение найдёт исполняемый файл игры уровнем выше."), QStringLiteral("pageSubtitle"), true));
+    auto* addonsHint = makeLabel(QStringLiteral("Путь к папке: GarrysMod/garrysmod/<span style='color:#7ee787;font-weight:800;'>addons</span>. Выбирай именно конечную папку addons."), QStringLiteral("pageSubtitle"), true);
+    installBox->addWidget(addonsHint);
     auto* pathRow = new QHBoxLayout;
     gamePathEdit_ = new QLineEdit;
     gamePathEdit_->setReadOnly(true);
@@ -841,7 +842,7 @@ QWidget* AppWindow::buildSettingsPage()
     updateBox->setContentsMargins(15, 14, 15, 14);
     updateBox->setSpacing(9);
     updateBox->addWidget(makeLabel(QStringLiteral("ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ"), QStringLiteral("sectionTitle")));
-    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.10"), QStringLiteral("pageSubtitle"));
+    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.11"), QStringLiteral("pageSubtitle"));
     updateBox->addWidget(updateVersionLabel_);
     updateStatusLabel_ = makeLabel(QStringLiteral("Проверяй обновления GitHub одной кнопкой."), QStringLiteral("muted"), true);
     updateBox->addWidget(updateStatusLabel_);
@@ -937,6 +938,7 @@ void AppWindow::buildUi()
     welcomeTitle_->setAlignment(Qt::AlignCenter);
     welcomeBox->addWidget(welcomeTitle_);
     welcomeStatus_ = makeLabel(QStringLiteral("Подключи GitHub, чтобы открыть рабочее пространство."), QStringLiteral("welcomeText"), true);
+    welcomeStatus_->setTextFormat(Qt::AutoText);
     welcomeStatus_->setAlignment(Qt::AlignCenter);
     welcomeBox->addWidget(welcomeStatus_);
     auto* welcomeButtons = new QHBoxLayout;
@@ -1142,12 +1144,12 @@ void AppWindow::updateWelcomeFlow()
         welcomeTitle_->setText(QStringLiteral("Почти готово"));
         QString detail;
         if (addonsPath_.trimmed().isEmpty()) {
-            detail = QStringLiteral("GitHub подключён. Теперь выбери именно папку GarrysMod/garrysmod/addons. Основное меню откроется после проверки установки игры.");
+            detail = QStringLiteral("GitHub подключён. Укажи полный путь: GarrysMod/garrysmod/<span style='color:#7ee787;font-weight:850;'>addons</span>. Выбирай именно конечную папку addons, а не GarrysMod или garrysmod.");
         } else if (gameInstallStatus_ && gameInstallStatus_->text().startsWith(QStringLiteral("Проверяю"))) {
             detail = QStringLiteral("Проверяю выбранную папку и ищу исполняемый файл Garry's Mod...");
         } else {
             const QString error = gameInstallStatus_ ? gameInstallStatus_->text() : QString();
-            detail = QStringLiteral("Не удалось подтвердить папку addons. Выбери папку GarrysMod/garrysmod/addons из установленной игры. %1").arg(error);
+            detail = QStringLiteral("Не удалось подтвердить выбранный каталог. Нужен именно GarrysMod/garrysmod/<span style='color:#7ee787;font-weight:850;'>addons</span> — конечная папка addons внутри garrysmod. %1").arg(error.toHtmlEscaped());
         }
         welcomeStatus_->setText(detail);
     } else {
@@ -2582,7 +2584,7 @@ void AppWindow::setDownloadFolder(const QString& path)
 
 void AppWindow::chooseGmodFolder()
 {
-    const QString selected = QFileDialog::getExistingDirectory(this, QStringLiteral("Выбери папку garrysmod/addons"),
+    const QString selected = QFileDialog::getExistingDirectory(this, QStringLiteral("Выберите конечную папку addons — GarrysMod/garrysmod/addons"),
                                                                 addonsPath_.isEmpty() ? QDir::homePath() : addonsPath_,
                                                                 QFileDialog::ShowDirsOnly);
     if (selected.isEmpty())
@@ -2835,7 +2837,7 @@ void AppWindow::checkForUpdates()
     updateCheckButton_->setEnabled(false);
     updateActionButton_->setEnabled(false);
     runAsync([]() {
-        return Backend::checkLatestRelease(QStringLiteral("0.4.10"));
+        return Backend::checkLatestRelease(QStringLiteral("0.4.11"));
     }, [this](const QVariantMap& result) {
         updateCheckFinished(result);
     }, [this](const QString& error) {
@@ -2864,7 +2866,7 @@ void AppWindow::updateCheckFinished(const QVariantMap& result)
         updateTitleButton_->show();
     } else {
         updatePhase_ = QStringLiteral("up_to_date");
-        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.10."));
+        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.11."));
         updateDetailLabel_->setText(result.value(QStringLiteral("release_url")).toString());
         updateActionButton_->setText(QStringLiteral("Нет обновлений"));
         updateActionButton_->setEnabled(false);
