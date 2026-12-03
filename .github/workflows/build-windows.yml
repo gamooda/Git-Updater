@@ -44,8 +44,15 @@ jobs:
           $env:PATH = "$env:QT_ROOT_DIR/bin;$env:PATH"
           $env:GIT_UPDATER_UPDATE_SMOKE = "1"
           $env:GIT_UPDATER_CLI_SMOKE = "1"
-          & "build/Release/Git-Updater-Tests.exe" -v2
-          if ($LASTEXITCODE -ne 0) { throw "Git-Updater C++ tests failed." }
+          $testExe = (Resolve-Path "build/Release/Git-Updater-Tests.exe").Path
+          $testStdout = Join-Path $env:RUNNER_TEMP "Git-Updater-tests.stdout.log"
+          $testStderr = Join-Path $env:RUNNER_TEMP "Git-Updater-tests.stderr.log"
+          $testProcess = Start-Process -FilePath $testExe -ArgumentList "-v2" -NoNewWindow -Wait -PassThru -RedirectStandardOutput $testStdout -RedirectStandardError $testStderr
+          $testExitCode = $testProcess.ExitCode
+          Write-Host "Git-Updater test process exit code: $testExitCode"
+          if (Test-Path $testStdout) { Get-Content $testStdout | ForEach-Object { Write-Host $_ } }
+          if (Test-Path $testStderr) { Get-Content $testStderr | ForEach-Object { Write-Host $_ } }
+          if ($testExitCode -ne 0) { throw "Git-Updater C++ tests failed with exit code $testExitCode." }
           Remove-Item Env:GIT_UPDATER_CLI_SMOKE
           ctest --test-dir build -C Release --output-on-failure
 
@@ -96,7 +103,7 @@ jobs:
           make_latest: true
           overwrite_files: true
           body: |
-            ## Git-Updater 0.4.8 — native C++ edition
+            ## Git-Updater 0.4.9 — native C++ edition
 
             - Переписано на C++17 и Qt 6 Widgets.
             - Сохранён тёмный интерфейс Git-Updater и SVG-иконки.
