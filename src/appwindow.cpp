@@ -50,6 +50,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStyle>
+#include <QSizePolicy>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -1351,7 +1352,7 @@ void AppWindow::loadProfile()
         welcomeOverlay_->show();
         welcomeOverlay_->raise();
         if (mainStatus_)
-            mainStatus_->setText(QStringLiteral("Гость · %1").arg(message));
+            mainStatus_->setText(QStringLiteral("GitHub не подключён · %1").arg(message));
     });
 }
 
