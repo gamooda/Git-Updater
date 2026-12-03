@@ -269,13 +269,19 @@ QString safeReleaseUrl(const QString& url)
 QByteArray downloadReleaseAsset(const QString& url, const QByteArray& accept, qint64 maxBytes)
 {
     const QString safeUrl = safeReleaseUrl(url);
+    const auto downloadWithQt = [&]() {
+        const QByteArray bytes = networkRequest(QUrl(safeUrl), {}, accept, 120000);
+        if (bytes.isEmpty() || bytes.size() > maxBytes)
+            throw std::runtime_error("Qt Network вернул файл недопустимого размера.");
+        return bytes;
+    };
     QString curl = QStandardPaths::findExecutable(QStringLiteral("curl.exe"));
     if (curl.isEmpty())
         curl = QStandardPaths::findExecutable(QStringLiteral("curl"));
 
     if (curl.isEmpty()) {
-        AuthLog::write(QStringLiteral("Release asset download: curl.exe not found; falling back to Qt Network."));
-        return networkRequest(QUrl(safeUrl), {}, accept, 120000);
+        AuthLog::write(QStringLiteral("Release asset download: curl.exe not found; using Qt Network fallback."));
+        return downloadWithQt();
     }
 
     QTemporaryFile output(QDir::tempPath() + QStringLiteral("/Git-Updater-release-XXXXXX.tmp"));
@@ -295,7 +301,6 @@ QByteArray downloadReleaseAsset(const QString& url, const QByteArray& accept, qi
         QStringLiteral("--retry-delay"), QStringLiteral("1"),
         QStringLiteral("--connect-timeout"), QStringLiteral("20"),
         QStringLiteral("--max-time"), QStringLiteral("90"),
-        QStringLiteral("--max-filesize"), QString::number(maxBytes),
         QStringLiteral("--proto"), QStringLiteral("=https"),
         QStringLiteral("--user-agent"), userAgent(),
         QStringLiteral("--header"), QStringLiteral("Accept: ") + QString::fromLatin1(accept),
@@ -322,8 +327,8 @@ QByteArray downloadReleaseAsset(const QString& url, const QByteArray& accept, qi
         throw std::runtime_error(QString("Не удалось запустить curl.exe: %1").arg(error).toStdString());
     }
 
-    while (!process.waitForFinished(250)) {
-    }
+    while (process.state() != QProcess::NotRunning)
+        process.waitForFinished(250);
 
     const QByteArray standardError = process.readAllStandardError();
     const QByteArray standardOutput = process.readAllStandardOutput();
@@ -345,9 +350,7 @@ QByteArray downloadReleaseAsset(const QString& url, const QByteArray& accept, qi
         const QString curlError = QString::fromUtf8(standardError).trimmed();
         AuthLog::write(QStringLiteral("Release asset curl failed; retrying same HTTPS URL through Qt Network."));
         try {
-            const QByteArray bytes = networkRequest(QUrl(safeUrl), {}, accept, 120000);
-            if (bytes.isEmpty() || bytes.size() > maxBytes)
-                throw std::runtime_error("Qt Network вернул файл недопустимого размера.");
+            const QByteArray bytes = downloadWithQt();
             AuthLog::write(QStringLiteral("Release asset Qt fallback succeeded; sizeBytes=%1.").arg(bytes.size()));
             return bytes;
         } catch (const std::exception& qtException) {
