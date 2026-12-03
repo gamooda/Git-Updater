@@ -25,7 +25,6 @@
 
 #include <stdexcept>
 #include <algorithm>
-#include <limits>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -882,7 +881,7 @@ QString downloadUpdate(const QString& assetUrl, const QString& expectedDigest, P
             }
             if (progress) {
                 const qint64 total = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
-                progress(bytes.size(), static_cast<int>(qMin<qint64>(total, std::numeric_limits<int>::max())),
+                progress(bytes.size(), static_cast<int>(qMin<qint64>(total, 2147483647)),
                          QString("Скачано %1 МБ").arg(bytes.size() / 1048576.0, 0, 'f', 1));
             }
         });
