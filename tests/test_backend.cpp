@@ -1,6 +1,8 @@
 #include <QtTest>
 #include <QFile>
 #include <QFileInfo>
+#include <QDir>
+#include <QTemporaryDir>
 #include <QProcess>
 #include <stdexcept>
 
@@ -221,6 +223,24 @@ private slots:
             QFAIL(qPrintable(QStringLiteral("System curl smoke test failed: %1").arg(QString::fromUtf8(error.what()))));
         } catch (...) {
             QFAIL("System curl smoke test failed with an unknown exception.");
+        }
+    }
+
+    void gameFolderValidationErrorDoesNotShowGenericExample()
+    {
+        QTemporaryDir temporaryDirectory;
+        QVERIFY(temporaryDirectory.isValid());
+        const QString wrongFolder = QDir(temporaryDirectory.path()).filePath(QStringLiteral("wrong-folder"));
+        QVERIFY(QDir().mkpath(wrongFolder));
+
+        try {
+            GameManager::findInstallation(wrongFolder);
+            QFAIL("An invalid addons folder should be rejected.");
+        } catch (const std::runtime_error& error) {
+            const QString message = QString::fromUtf8(error.what());
+            QVERIFY(message.contains(QStringLiteral("addons")));
+            QVERIFY(message.contains(QStringLiteral("garrysmod")));
+            QVERIFY(!message.contains(QStringLiteral("GarrysMod/garrysmod/addons")));
         }
     }
 

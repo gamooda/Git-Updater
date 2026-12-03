@@ -479,7 +479,7 @@ QWidget* AppWindow::buildSidebar()
     accountText->addWidget(sidebarAccountDetail_);
     accountRow->addLayout(accountText, 1);
     layout->addWidget(account);
-    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.11"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
+    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.12"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
     return sidebar;
 }
 
@@ -1144,12 +1144,31 @@ void AppWindow::updateWelcomeFlow()
         welcomeTitle_->setText(QStringLiteral("Почти готово"));
         QString detail;
         if (addonsPath_.trimmed().isEmpty()) {
-            detail = QStringLiteral("GitHub подключён. Укажи полный путь: GarrysMod/garrysmod/<span style='color:#7ee787;font-weight:850;'>addons</span>. Выбирай именно конечную папку addons, а не GarrysMod или garrysmod.");
-        } else if (gameInstallStatus_ && gameInstallStatus_->text().startsWith(QStringLiteral("Проверяю"))) {
-            detail = QStringLiteral("Проверяю выбранную папку и ищу исполняемый файл Garry's Mod...");
+            detail = QStringLiteral("GitHub подключён. Выбери конечную папку: GarrysMod/garrysmod/<span style='color:#7ee787;font-weight:850;'>addons</span>. Выбирай именно addons, а не родительскую папку.");
         } else {
-            const QString error = gameInstallStatus_ ? gameInstallStatus_->text() : QString();
-            detail = QStringLiteral("Не удалось подтвердить выбранный каталог. Нужен именно GarrysMod/garrysmod/<span style='color:#7ee787;font-weight:850;'>addons</span> — конечная папка addons внутри garrysmod. %1").arg(error.toHtmlEscaped());
+            const QFileInfo selectedInfo(addonsPath_);
+            const QString selectedPath = QDir::toNativeSeparators(
+                QDir::cleanPath(selectedInfo.absoluteFilePath()));
+            QString selectedPathHtml = selectedPath.toHtmlEscaped();
+            const QString selectedFolderName = selectedInfo.fileName();
+            if (selectedFolderName.compare(QStringLiteral("addons"), Qt::CaseInsensitive) == 0) {
+                const QString escapedFolderName = selectedFolderName.toHtmlEscaped();
+                const qsizetype folderNamePosition = selectedPathHtml.lastIndexOf(escapedFolderName);
+                if (folderNamePosition >= 0) {
+                    selectedPathHtml = selectedPathHtml.left(folderNamePosition)
+                        + QStringLiteral("<span style='color:#7ee787;font-weight:850;'>%1</span>").arg(escapedFolderName);
+                }
+            }
+            const QString pathLine = QStringLiteral(
+                "<span style='color:#8b949e;font-weight:700;'>Выбранный путь:</span><br>"
+                "<span style='font-weight:750;'>%1</span>").arg(selectedPathHtml);
+            if (gameInstallStatus_ && gameInstallStatus_->text().startsWith(QStringLiteral("Проверяю"))) {
+                detail = QStringLiteral("%1<br><br>Проверяю выбранную папку и ищу исполняемый файл Garry's Mod...").arg(pathLine);
+            } else {
+                const QString error = gameInstallStatus_ ? gameInstallStatus_->text() : QString();
+                detail = QStringLiteral("%1<br><br>Не удалось подтвердить выбранную установку. %2")
+                    .arg(pathLine, error.toHtmlEscaped());
+            }
         }
         welcomeStatus_->setText(detail);
     } else {
