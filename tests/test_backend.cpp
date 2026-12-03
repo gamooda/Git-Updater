@@ -80,9 +80,9 @@ private slots:
             {QStringLiteral("added.lua"), QStringLiteral("d")}
         };
         const QVariantMap diff = Backend::compareSnapshots(previous, current);
-        QCOMPARE(diff.value(QStringLiteral("added")).toStringList(), QStringList{QStringLiteral("added.lua")});
-        QCOMPARE(diff.value(QStringLiteral("modified")).toStringList(), QStringList{QStringLiteral("changed.lua")});
-        QCOMPARE(diff.value(QStringLiteral("removed")).toStringList(), QStringList{QStringLiteral("old.lua")});
+        QCOMPARE(diff.value(QStringLiteral("added")).toList(), QVariantList{QStringLiteral("added.lua")});
+        QCOMPARE(diff.value(QStringLiteral("modified")).toList(), QVariantList{QStringLiteral("changed.lua")});
+        QCOMPARE(diff.value(QStringLiteral("removed")).toList(), QVariantList{QStringLiteral("old.lua")});
     }
 
     void localChangesNeverDeleteRemoteFiles()
@@ -96,9 +96,9 @@ private slots:
             {QStringLiteral("extra.lua"), QStringLiteral("c")}
         };
         const QVariantMap diff = Backend::compareLocalToRemote(remote, local);
-        QCOMPARE(diff.value(QStringLiteral("added")).toStringList(), QStringList{QStringLiteral("two.lua")});
-        QCOMPARE(diff.value(QStringLiteral("modified")).toStringList(), QStringList{QStringLiteral("one.lua")});
-        QVERIFY(diff.value(QStringLiteral("removed")).toStringList().isEmpty());
+        QCOMPARE(diff.value(QStringLiteral("added")).toList(), QVariantList{QStringLiteral("two.lua")});
+        QCOMPARE(diff.value(QStringLiteral("modified")).toList(), QVariantList{QStringLiteral("one.lua")});
+        QVERIFY(diff.value(QStringLiteral("removed")).toList().isEmpty());
     }
 
     void trackedRemotePathsRejectTraversal()
