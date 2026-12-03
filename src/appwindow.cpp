@@ -2490,7 +2490,7 @@ void AppWindow::checkForUpdates()
     updateCheckButton_->setEnabled(false);
     updateActionButton_->setEnabled(false);
     runAsync([]() {
-        return Backend::checkLatestRelease(QStringLiteral("0.4.3"));
+        return Backend::checkLatestRelease(QStringLiteral("0.4.4"));
     }, [this](const QVariantMap& result) {
         updateCheckFinished(result);
     }, [this](const QString& error) {
