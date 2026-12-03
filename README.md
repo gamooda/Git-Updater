@@ -45,10 +45,10 @@ Git-Updater — Windows-приложение на **C++17 и Qt 6 Widgets** дл
 
 ## Сборка из исходников
 
-Требуется Windows 10 1809+ или Windows 11, Visual Studio 2022 с компонентом Desktop development with C++, CMake и Qt 6.8.9 для MSVC 2022 64-bit с модулем Qt SVG.
+Требуется Windows 10 1809+ или Windows 11, Visual Studio 2022 с компонентом Desktop development with C++, CMake и Qt 6.8.0 для MSVC 2022 64-bit с модулем Qt SVG.
 
 ~~~powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="C:\Qt\6.8.9\msvc2022_64" -DBUILD_TESTING=ON
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="C:\Qt\6.8.0\msvc2022_64" -DBUILD_TESTING=ON
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ~~~
@@ -62,7 +62,7 @@ ctest --test-dir build -C Release --output-on-failure
 [Сборки Windows x64](https://github.com/gamooda/Git-Updater/actions/workflows/build-windows.yml)
 
 Workflow:
-- Устанавливает Qt 6.8.9 MSVC 2022 x64.
+- Устанавливает Qt 6.8.0 MSVC 2022 x64.
 - Загружает официальный GitHub CLI и включает его в ZIP.
 - Собирает приложение и C++-тесты.
 - Запускает CTest.
