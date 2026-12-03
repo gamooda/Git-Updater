@@ -92,7 +92,7 @@ void write(const QString& message)
     }
 
     QString safeMessage = redact(message);
-    safeMessage.replace(QStringLiteral("\\r\\n"), QStringLiteral("\\n"));
+    safeMessage.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     file.write(QStringLiteral("[%1] %2\n").arg(timestamp, safeMessage).toUtf8());
     file.flush();
 }
