@@ -19,16 +19,6 @@ QFrame#titleBar {
     border: 0;
     border-bottom: 1px solid #30363d;
 }
-QLabel#titleBarBrandIcon {
-    background: transparent;
-    border: 0;
-    padding: 0;
-}
-QLabel#titleBarBrand {
-    color: #e6edf3;
-    font-size: 12px;
-    font-weight: 750;
-}
 QLabel#brandIcon {
     background: #238636;
     border: 1px solid #2ea043;
