@@ -30,21 +30,6 @@ jobs:
           archives: qtbase qtsvg
           cache: true
 
-      - name: Download GitHub CLI
-        shell: pwsh
-        run: |
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/cli/cli/releases/latest" -Headers @{ "User-Agent" = "Git-Updater-Build" }
-          $asset = $release.assets | Where-Object { $_.name -match "windows_amd64\.zip$" } | Select-Object -First 1
-          if (-not $asset) { throw "Windows x64 GitHub CLI archive was not found." }
-          New-Item -ItemType Directory -Force -Path "vendor/gh" | Out-Null
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "gh.zip"
-          Expand-Archive -Path "gh.zip" -DestinationPath "gh-extracted" -Force
-          $gh = Get-ChildItem -Path "gh-extracted" -Filter "gh.exe" -Recurse | Select-Object -First 1
-          if (-not $gh) { throw "gh.exe was not found in the downloaded archive." }
-          Copy-Item $gh.FullName "vendor/gh/gh.exe"
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/cli/cli/trunk/LICENSE" -OutFile "vendor/gh/LICENSE-GITHUB-CLI.txt"
-          & "vendor/gh/gh.exe" --version
-
       - name: Configure CMake
         shell: pwsh
         run: |
@@ -72,17 +57,15 @@ jobs:
           & $deploy --release --no-translations --compiler-runtime --dir "dist" $exe
           if ($LASTEXITCODE -ne 0) { throw "windeployqt failed." }
           Copy-Item $exe "dist/Git-Updater.exe" -Force
-          New-Item -ItemType Directory -Force -Path "dist/vendor/gh" | Out-Null
-          Copy-Item "vendor/gh/gh.exe" "dist/vendor/gh/gh.exe" -Force
-          Copy-Item "vendor/gh/LICENSE-GITHUB-CLI.txt" "dist/vendor/gh/LICENSE-GITHUB-CLI.txt" -Force
           @"
           Git-Updater is built with Qt 6 and dynamically links the Qt runtime libraries.
           Qt source and license information: https://www.qt.io/licensing/
           Qt Windows deployment documentation: https://doc.qt.io/qt-6/windows-deployment.html
-          GitHub CLI license: vendor/gh/LICENSE-GITHUB-CLI.txt
-          GitHub CLI project: https://github.com/cli/cli
+          GitHub CLI is downloaded on first account connection from https://github.com/cli/cli/releases/latest.
           "@ | Set-Content -Encoding UTF8 "dist/THIRD-PARTY-NOTICES.txt"
-          Get-ChildItem "dist"
+          Get-ChildItem "dist" -Recurse -File | Sort-Object Length -Descending | Select-Object -First 15 FullName,Length
+          $total = (Get-ChildItem "dist" -Recurse -File | Measure-Object Length -Sum).Sum
+          Write-Host "Uncompressed portable runtime size: $([math]::Round($total / 1MB, 2)) MB"
 
       - name: Create portable Windows x64 archive
         shell: pwsh
@@ -104,13 +87,13 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.1
-          name: Git-Updater 0.4.1 - C++ / Qt 6
+          tag_name: v0.4.2
+          name: Git-Updater 0.4.2 - C++ / Qt 6
           target_commitish: main
           make_latest: true
           overwrite_files: true
           body: |
-            ## Git-Updater 0.4.1 — native C++ edition
+            ## Git-Updater 0.4.2 — native C++ edition
 
             - Переписано на C++17 и Qt 6 Widgets.
             - Сохранён тёмный интерфейс Git-Updater и SVG-иконки.
@@ -123,7 +106,11 @@ jobs:
             - Запуск GMod через Steam, проверка процессов и автодополнение BSP-карт.
             - Проверка обновлений EXE с SHA-256 и безопасной заменой.
             - C++ unit tests в CI.
-            - ZIP содержит Qt DLL, плагины, GitHub CLI и необходимые компоненты для Windows x64.
+            - ZIP содержит только необходимые Qt DLL, плагины и компоненты для Windows x64.
+            - GitHub CLI скачивается при первом подключении, проверяется по SHA-256 и кешируется вне папки приложения.
+            - Главное окно центрируется на основном экране; модальные окна перекрывают всё окно приложения.
+            - Исправлены максимизация и восстановление нормального размера окна.
+            - Проверка профиля не блокирует интерфейс загрузочным экраном; аватар загружается отдельно.
             - Windows-иконка приложения встроена непосредственно в EXE.
             - Плавная пиксельная прокрутка в списках и дереве файлов.
           files: |
