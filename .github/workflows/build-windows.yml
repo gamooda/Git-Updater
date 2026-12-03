@@ -57,6 +57,8 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:QT_ROOT_DIR/bin;$env:PATH"
+          & "build/Release/Git-Updater-Tests.exe" -v2
+          if ($LASTEXITCODE -ne 0) { throw "Git-Updater C++ tests failed." }
           ctest --test-dir build -C Release --output-on-failure
 
       - name: Deploy Qt libraries and plugins

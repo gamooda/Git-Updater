@@ -36,7 +36,7 @@ private slots:
         };
         const auto mapping = Backend::buildDownloadMapping(files, {QStringLiteral("addons/ash")});
         QCOMPARE(mapping.size(), 2);
-        QCOMPARE(mapping.value(QStringLiteral("addons/ash/lua/weapon.lua")), QStringLiteral("addons/ash/lua/weapon.lua"));
+        QCOMPARE(mapping.value(QStringLiteral("addons/ash/lua/weapon.lua")), QStringLiteral("ash/lua/weapon.lua"));
         QCOMPARE(mapping.value(QStringLiteral("addons/ash/materials/flame.vmt")), QStringLiteral("ash/materials/flame.vmt"));
     }
 
