@@ -1206,7 +1206,7 @@ void AppWindow::startLogin()
     modalCode_->show();
     modalStatus_->setText(QStringLiteral("Запрашиваю код подтверждения..."));
     modalStatus_->show();
-    loginProcess_.start(QIODevice::ReadOnly);
+    loginProcess_.start(QIODevice::ReadWrite);
     loginTimer_.start();
     const int attempt = loginAttemptId_;
     QTimer::singleShot(12000, this, [this, attempt]() {
@@ -1239,7 +1239,14 @@ void AppWindow::readLoginOutput()
         modalStatus_->show();
         if (!loginBrowserOpened_) {
             loginBrowserOpened_ = true;
-            QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/login/device")));
+            if (loginOutput_.contains(QStringLiteral("Press Enter"), Qt::CaseInsensitive)) {
+                if (loginProcess_.state() != QProcess::NotRunning) {
+                    loginProcess_.write("\n");
+                    loginProcess_.waitForBytesWritten(1000);
+                }
+            } else {
+                QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/login/device")));
+            }
         }
     }
 }
