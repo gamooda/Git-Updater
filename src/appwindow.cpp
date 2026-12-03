@@ -1641,7 +1641,7 @@ void AppWindow::startDownload(const QMap<QString, QString>& fileMap,
 
 void AppWindow::loadTrackedAddons()
 {
-    const QByteArray data = settings_.value(QStringLiteral("tracked_addons")).toByteArray();
+    const QByteArray data = settings_.value(QStringLiteral("tracked_addons")).toString().toUtf8();
     QJsonParseError error;
     const QJsonDocument document = QJsonDocument::fromJson(data, &error);
     trackedAddons_.clear();
@@ -1664,7 +1664,7 @@ void AppWindow::saveTrackedAddons()
     QJsonArray records;
     for (const QVariant& item : trackedAddons_)
         records.push_back(QJsonObject::fromVariantMap(item.toMap()));
-    settings_.setValue(QStringLiteral("tracked_addons"), QJsonDocument(records).toJson(QJsonDocument::Compact));
+    settings_.setValue(QStringLiteral("tracked_addons"), QString::fromUtf8(QJsonDocument(records).toJson(QJsonDocument::Compact)));
 }
 
 QVariantMap AppWindow::selectedTracker() const
@@ -1692,7 +1692,9 @@ void AppWindow::refreshTrackedList()
         const QVariantMap changes = pending.value(QStringLiteral("changes")).toMap();
         const int pendingCount = changes.value(QStringLiteral("added")).toList().size() + changes.value(QStringLiteral("modified")).toList().size();
         const int removedCount = changes.value(QStringLiteral("removed")).toList().size();
-        QString status = tracker.value(QStringLiteral("status")).toString(QStringLiteral("Отслеживается"));
+        QString status = tracker.value(QStringLiteral("status")).toString();
+        if (status.isEmpty())
+            status = QStringLiteral("Отслеживается");
         if (!pending.isEmpty()) {
             status = QStringLiteral("Есть изменения: %1 файлов").arg(pendingCount);
             if (removedCount)

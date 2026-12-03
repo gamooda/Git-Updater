@@ -365,7 +365,7 @@ QByteArray downloadAvatar(const QString& url)
 
 bool isSafeRelativePath(const QString& path)
 {
-    if (path.isEmpty() || path.contains(QChar(0)) || path.contains(QLatin1Char('\\')) || path.contains(QLatin1Char(':')))
+    if (path.isEmpty() || path.contains(QLatin1Char('\0')) || path.contains(QLatin1Char('\\')) || path.contains(QLatin1Char(':')))
         return false;
     if (path.startsWith(QLatin1Char('/')) || QDir::isAbsolutePath(path))
         return false;
