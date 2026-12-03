@@ -278,7 +278,6 @@ QLineEdit:disabled {
 }
 QListWidget {
     color: #c9d1d9;
-    qproperty-horizontalScrollBarPolicy: 1;
     background: #0d1117;
     border: 1px solid #30363d;
     border-radius: 7px;
