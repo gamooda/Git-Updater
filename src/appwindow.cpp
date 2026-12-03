@@ -732,7 +732,7 @@ QWidget* AppWindow::buildSettingsPage()
     updateBox->setContentsMargins(15, 14, 15, 14);
     updateBox->setSpacing(9);
     updateBox->addWidget(makeLabel(QStringLiteral("ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ"), QStringLiteral("sectionTitle")));
-    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.3"), QStringLiteral("pageSubtitle"));
+    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.4"), QStringLiteral("pageSubtitle"));
     updateBox->addWidget(updateVersionLabel_);
     updateStatusLabel_ = makeLabel(QStringLiteral("Проверяй обновления GitHub одной кнопкой."), QStringLiteral("muted"), true);
     updateBox->addWidget(updateStatusLabel_);
@@ -2527,7 +2527,7 @@ void AppWindow::updateCheckFinished(const QVariantMap& result)
         updateTitleButton_->show();
     } else {
         updatePhase_ = QStringLiteral("up_to_date");
-        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.3."));
+        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.4."));
         updateDetailLabel_->setText(result.value(QStringLiteral("release_url")).toString());
         updateActionButton_->setText(QStringLiteral("Нет обновлений"));
         updateActionButton_->setEnabled(false);
