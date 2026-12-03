@@ -104,13 +104,13 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.0
-          name: Git-Updater 0.4.0 - C++ / Qt 6
+          tag_name: v0.4.1
+          name: Git-Updater 0.4.1 - C++ / Qt 6
           target_commitish: main
           make_latest: true
           overwrite_files: true
           body: |
-            ## Git-Updater 0.4.0 — native C++ edition
+            ## Git-Updater 0.4.1 — native C++ edition
 
             - Переписано на C++17 и Qt 6 Widgets.
             - Сохранён тёмный интерфейс Git-Updater и SVG-иконки.
@@ -124,6 +124,8 @@ jobs:
             - Проверка обновлений EXE с SHA-256 и безопасной заменой.
             - C++ unit tests в CI.
             - ZIP содержит Qt DLL, плагины, GitHub CLI и необходимые компоненты для Windows x64.
+            - Windows-иконка приложения встроена непосредственно в EXE.
+            - Плавная пиксельная прокрутка в списках и дереве файлов.
           files: |
             dist/Git-Updater.exe
             Git-Updater-Windows-x64.zip

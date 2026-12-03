@@ -41,6 +41,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -354,7 +355,7 @@ QWidget* AppWindow::buildSidebar()
     accountText->addWidget(sidebarAccountDetail_);
     accountRow->addLayout(accountText, 1);
     layout->addWidget(account);
-    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.0"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
+    layout->addWidget(makeLabel(QStringLiteral("Git-Updater  v0.4.1"), QStringLiteral("sidebarVersion")), 0, Qt::AlignCenter);
     return sidebar;
 }
 
@@ -491,6 +492,10 @@ QWidget* AppWindow::buildTrackedPage()
     box->addLayout(toolbar);
     trackedList_ = new QListWidget;
     trackedList_->setSelectionMode(QAbstractItemView::SingleSelection);
+    trackedList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    trackedList_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    trackedList_->verticalScrollBar()->setSingleStep(20);
+    trackedList_->horizontalScrollBar()->setSingleStep(24);
     connect(trackedList_, &QListWidget::currentRowChanged, this, [this]() { updateTrackerActions(); });
     box->addWidget(trackedList_, 1);
     trackedStatus_ = makeLabel(QStringLiteral("Пока нет отслеживаемых папок. Выбери папку в режиме скачивания и нажми «Отслеживать папку»."), QStringLiteral("tinyMuted"), true);
@@ -532,6 +537,10 @@ QWidget* AppWindow::buildRepositoryPage()
     repoLayout->addLayout(repoTop);
     repositoryList_ = new QListWidget;
     repositoryList_->setSelectionMode(QAbstractItemView::SingleSelection);
+    repositoryList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    repositoryList_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    repositoryList_->verticalScrollBar()->setSingleStep(20);
+    repositoryList_->horizontalScrollBar()->setSingleStep(24);
     connect(repositoryList_, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0 || row >= repositories_.size())
             return;
@@ -582,6 +591,10 @@ QWidget* AppWindow::buildRepositoryPage()
     fileLayout->addLayout(toolbar);
 
     tree_ = new QTreeWidget;
+    tree_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    tree_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    tree_->verticalScrollBar()->setSingleStep(20);
+    tree_->horizontalScrollBar()->setSingleStep(24);
     tree_->setColumnCount(3);
     tree_->setHeaderLabels({QStringLiteral("ФАЙЛЫ И ПАПКИ"), QStringLiteral("ТИП"), QStringLiteral("РАЗМЕР")});
     tree_->setColumnWidth(0, 420);
@@ -704,7 +717,7 @@ QWidget* AppWindow::buildSettingsPage()
     updateBox->setContentsMargins(15, 14, 15, 14);
     updateBox->setSpacing(9);
     updateBox->addWidget(makeLabel(QStringLiteral("ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ"), QStringLiteral("sectionTitle")));
-    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.0"), QStringLiteral("pageSubtitle"));
+    updateVersionLabel_ = makeLabel(QStringLiteral("Установлена версия v0.4.1"), QStringLiteral("pageSubtitle"));
     updateBox->addWidget(updateVersionLabel_);
     updateStatusLabel_ = makeLabel(QStringLiteral("Проверяй обновления GitHub одной кнопкой."), QStringLiteral("muted"), true);
     updateBox->addWidget(updateStatusLabel_);
@@ -748,6 +761,13 @@ void AppWindow::buildUi()
     auto* titleRow = new QHBoxLayout(title);
     titleRow->setContentsMargins(14, 0, 8, 0);
     titleRow->setSpacing(9);
+    auto* titleIcon = new QLabel(title);
+    titleIcon->setObjectName(QStringLiteral("titleBarBrandIcon"));
+    titleIcon->setFixedSize(25, 25);
+    titleIcon->setAlignment(Qt::AlignCenter);
+    titleIcon->setPixmap(QIcon(QStringLiteral(":/app.svg")).pixmap(25, 25));
+    titleRow->addWidget(titleIcon);
+    titleRow->addWidget(makeLabel(QStringLiteral("Git-Updater"), QStringLiteral("titleBarBrand")));
     titleRow->addStretch(1);
     updateTitleButton_ = makeButton(QStringLiteral("Обновление"), QStringLiteral("updateButton"), QStringLiteral("download"), Qt::white, 14);
     updateTitleButton_->hide();
@@ -2345,7 +2365,7 @@ void AppWindow::checkForUpdates()
     updateCheckButton_->setEnabled(false);
     updateActionButton_->setEnabled(false);
     runAsync([]() {
-        return Backend::checkLatestRelease(QStringLiteral("0.4.0"));
+        return Backend::checkLatestRelease(QStringLiteral("0.4.1"));
     }, [this](const QVariantMap& result) {
         updateCheckFinished(result);
     }, [this](const QString& error) {
@@ -2374,7 +2394,7 @@ void AppWindow::updateCheckFinished(const QVariantMap& result)
         updateTitleButton_->show();
     } else {
         updatePhase_ = QStringLiteral("up_to_date");
-        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.0."));
+        updateStatusLabel_->setText(QStringLiteral("Установлена последняя версия v0.4.1."));
         updateDetailLabel_->setText(result.value(QStringLiteral("release_url")).toString());
         updateActionButton_->setText(QStringLiteral("Нет обновлений"));
         updateActionButton_->setEnabled(false);
