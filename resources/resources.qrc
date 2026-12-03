@@ -1,1 +1,10 @@
-<RCC><qresource prefix="/"><file alias="style.qss">style.qss</file><file alias="app.svg">app.svg</file></qresource></RCC>
+<RCC>
+    <qresource prefix="/">
+        <file alias="style.qss">style.qss</file>
+        <file alias="app.svg">app.svg</file>
+        <file alias="tree-chevron-right.svg">tree-chevron-right.svg</file>
+        <file alias="tree-chevron-down.svg">tree-chevron-down.svg</file>
+        <file alias="tree-chevron-right-hover.svg">tree-chevron-right-hover.svg</file>
+        <file alias="tree-chevron-down-hover.svg">tree-chevron-down-hover.svg</file>
+    </qresource>
+</RCC>
