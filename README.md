@@ -1,33 +1,35 @@
 # Git-Updater
 
-Windows utility for browsing GitHub repositories, downloading selected files and keeping local Garry's Mod addons up to date.
+Windows-приложение для работы с GitHub-репозиториями и управления локальными аддонами Garry's Mod.
 
-![Git-Updater demo](assets/demo.gif)
+![Демонстрация Git-Updater](assets/demo.gif)
 
-## Screenshots
+## Интерфейс
 
-| Download from GitHub | Launch Garry's Mod |
+| Загрузка из GitHub | Запуск Garry's Mod |
 |---|---|
-| ![Repository browser](assets/screenshot-download.png) | ![GMod launcher](assets/screenshot-gmod.png) |
-| Tracked addons | Settings |
-| ![Tracked addons](assets/screenshot-tracked.png) | ![Settings](assets/screenshot-settings.png) |
+| ![Репозитории и файлы](assets/screenshot-download.png) | ![Параметры запуска](assets/screenshot-gmod.png) |
 
-## Features
+| Отслеживаемые аддоны | Настройки |
+|---|---|
+| ![Отслеживаемые папки](assets/screenshot-tracked.png) | ![Настройки приложения](assets/screenshot-settings.png) |
 
-- GitHub sign-in through the official GitHub CLI.
-- Browse repositories and download individual files or complete folders.
-- Track local addon folders and review remote changes before updating.
-- Launch Garry's Mod through Steam with map and display options.
-- Portable Windows build and SHA-256 verified application updates.
+## Возможности
 
-## Installation
+- Авторизация через официальный GitHub CLI.
+- Просмотр репозиториев и загрузка отдельных файлов или целых папок.
+- Отслеживание локальных аддонов с подтверждением обновлений.
+- Запуск Garry's Mod через Steam с выбором карты и режима окна.
+- Проверка обновлений приложения с контролем SHA-256.
 
-1. Download **Git-Updater-Windows-x64.zip** from [Releases](https://github.com/gamooda/Git-Updater/releases/latest).
-2. Extract the full archive and run `Git-Updater.exe`.
-3. Connect GitHub and select the game's `GarrysMod/garrysmod/addons` folder.
+## Установка
 
-**Requirements:** Windows 10 (1809+) or Windows 11. Keep the extracted files together; do not run the EXE by itself.
+1. Скачай **Git-Updater-Windows-x64.zip** из [последнего релиза](https://github.com/gamooda/Git-Updater/releases/latest).
+2. Распакуй архив полностью и запусти `Git-Updater.exe`.
+3. Подключи GitHub и укажи папку игры `GarrysMod/garrysmod/addons`.
 
-## Build
+**Требования:** Windows 10 (1809+) или Windows 11. Не перемещай EXE отдельно от остальных файлов архива.
+
+## Сборка
 
 C++17 · Qt 6.8 · MSVC 2022 · CMake.
