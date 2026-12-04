@@ -40,3 +40,29 @@ if(BUILD_TESTING)
     target_link_libraries(Git-Updater-Tests PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Test)
     add_test(NAME Git-Updater-Tests COMMAND Git-Updater-Tests)
 endif()
+
+
+option(BUILD_SCREENSHOT_CAPTURE "Build the documentation screenshot capture tool" OFF)
+if(BUILD_SCREENSHOT_CAPTURE)
+    qt_add_executable(Git-Updater-Screenshot-Capture
+        tools/capture_screenshots.cpp
+        src/appwindow.cpp src/appwindow.h
+        src/backend.cpp src/backend.h
+        src/gamemanager.cpp src/gamemanager.h
+        src/authlog.cpp src/authlog.h
+        src/iconfactory.cpp src/iconfactory.h
+        resources/resources.qrc
+    )
+    target_include_directories(Git-Updater-Screenshot-Capture PRIVATE \${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(Git-Updater-Screenshot-Capture PRIVATE
+        GIT_UPDATER_SCREENSHOT_MODE=1
+        APP_VERSION="\${PROJECT_VERSION}"
+        APP_REPOSITORY="gamooda/Git-Updater"
+    )
+    target_link_libraries(Git-Updater-Screenshot-Capture PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Concurrent
+    )
+    if(MSVC)
+        target_compile_options(Git-Updater-Screenshot-Capture PRIVATE /W4 /permissive- /utf-8 /EHsc)
+    endif()
+endif()

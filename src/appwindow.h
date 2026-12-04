@@ -44,6 +44,10 @@ public:
     explicit AppWindow(QWidget* parent = nullptr);
     ~AppWindow() override;
 
+#ifdef GIT_UPDATER_SCREENSHOT_MODE
+    void prepareDocumentationPreview();
+#endif
+
 protected:
     void showEvent(QShowEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;

@@ -404,13 +404,156 @@ AppWindow::AppWindow(QWidget* parent)
     gameTimer_.setInterval(2200);
     connect(&gameTimer_, &QTimer::timeout, this, &AppWindow::pollGmodState);
 
+#ifndef GIT_UPDATER_SCREENSHOT_MODE
     QTimer::singleShot(0, this, [this]() {
         initializeAuth();
         refreshGmodInstallation();
     });
     if (QCoreApplication::applicationFilePath().endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive))
         QTimer::singleShot(5000, this, &AppWindow::checkForUpdates);
+#endif
 }
+
+
+#ifdef GIT_UPDATER_SCREENSHOT_MODE
+void AppWindow::prepareDocumentationPreview()
+{
+    startupInitializing_ = false;
+    token_ = QStringLiteral("documentation-preview-token");
+    user_ = QJsonObject{
+        {QStringLiteral("login"), QStringLiteral("gamooda")},
+        {QStringLiteral("name"), QStringLiteral("Gamoda")}
+    };
+    sidebarUsername_->setText(QStringLiteral("gamooda"));
+    setStatus(true, QStringLiteral("Подключён"));
+    settingsAccount_->setText(QStringLiteral("gamooda · Подключено"));
+    settingsLoginButton_->setEnabled(false);
+    settingsLogoutButton_->setEnabled(true);
+
+    const QString owner = QStringLiteral("gamooda");
+    const auto makeRepository = [&owner](const QString& name, const QString& language, bool isPrivate, const QString& description) {
+        return QJsonObject{
+            {QStringLiteral("name"), name},
+            {QStringLiteral("full_name"), owner + QLatin1Char('/') + name},
+            {QStringLiteral("owner"), QJsonObject{{QStringLiteral("login"), owner}}},
+            {QStringLiteral("language"), language},
+            {QStringLiteral("private"), isPrivate},
+            {QStringLiteral("description"), description},
+            {QStringLiteral("default_branch"), QStringLiteral("main")},
+            {QStringLiteral("html_url"), QStringLiteral("https://github.com/") + owner + QLatin1Char('/') + name}
+        };
+    };
+    repositories_ = QJsonArray{
+        makeRepository(QStringLiteral("Example-Addon"), QStringLiteral("Lua"), false,
+                       QStringLiteral("Example Garry's Mod addon with a structured source tree.")),
+        makeRepository(QStringLiteral("Addon-Toolkit"), QStringLiteral("C++"), true,
+                       QStringLiteral("Reusable utilities for Garry's Mod addon development.")),
+        makeRepository(QStringLiteral("Server-Config"), QStringLiteral("Lua"), true,
+                       QStringLiteral("Configuration files for a dedicated server."))
+    };
+    populateRepositories();
+    repositoryList_->blockSignals(true);
+    repositoryList_->setCurrentRow(0);
+    repositoryList_->blockSignals(false);
+
+    selectedRepository_ = repositories_.at(0).toObject();
+    repositoryTitle_->setText(selectedRepository_.value(QStringLiteral("full_name")).toString());
+    repositoryDescription_->setText(selectedRepository_.value(QStringLiteral("description")).toString());
+    branchBadge_->setText(QStringLiteral("BRANCH · main"));
+
+    treeEntries_ = {};
+    const auto addFolder = [this](const QString& path) {
+        treeEntries_.append(QJsonObject{
+            {QStringLiteral("path"), path},
+            {QStringLiteral("type"), QStringLiteral("tree")}
+        });
+    };
+    const auto addFile = [this](const QString& path, qint64 size) {
+        treeEntries_.append(QJsonObject{
+            {QStringLiteral("path"), path},
+            {QStringLiteral("type"), QStringLiteral("blob")},
+            {QStringLiteral("size"), size},
+            {QStringLiteral("sha"), QStringLiteral("preview")}
+        });
+    };
+
+    addFolder(QStringLiteral("lua/autorun"));
+    addFolder(QStringLiteral("lua/autorun/client"));
+    addFolder(QStringLiteral("lua/autorun/server"));
+    addFolder(QStringLiteral("lua/entities"));
+    addFolder(QStringLiteral("materials/example_addon"));
+    addFolder(QStringLiteral("resource/fonts"));
+    addFile(QStringLiteral("LICENSE"), 1080);
+    addFile(QStringLiteral("README.md"), 3240);
+    addFile(QStringLiteral("addon.json"), 860);
+    addFile(QStringLiteral("lua/autorun/client/cl_hud.lua"), 4852);
+    addFile(QStringLiteral("lua/autorun/client/cl_theme.lua"), 2036);
+    addFile(QStringLiteral("lua/autorun/server/sv_core.lua"), 3170);
+    addFile(QStringLiteral("lua/entities/sent_energy/cl_init.lua"), 1920);
+    addFile(QStringLiteral("lua/entities/sent_energy/init.lua"), 2400);
+    addFile(QStringLiteral("lua/entities/sent_energy/shared.lua"), 1170);
+    addFile(QStringLiteral("materials/example_addon/beam.vmt"), 422);
+    addFile(QStringLiteral("resource/fonts/Roboto.ttf"), 184320);
+
+    treeEntryMap_.clear();
+    for (const QJsonValue& value : treeEntries_) {
+        const QJsonObject entry = value.toObject();
+        if (entry.value(QStringLiteral("type")).toString() == QStringLiteral("blob"))
+            treeEntryMap_.insert(entry.value(QStringLiteral("path")).toString(), entry);
+    }
+    populateTree();
+    updateSelectionCount();
+    selectionCount_->setText(QStringLiteral("Файлов в репозитории: %1").arg(treeEntryMap_.size()));
+    selectionDetail_->setText(QStringLiteral("Выбери папку целиком или отдельные файлы"));
+    mainStatus_->setText(QStringLiteral("GitHub: gamooda · Репозиториев: 3"));
+
+    downloadPath_ = QStringLiteral("C:/Users/Gamoda/Downloads/Git-Updater");
+    sidebarPath_->setText(downloadPath_);
+    settingsPathEdit_->setText(downloadPath_);
+
+    addonsPath_ = QStringLiteral("D:/SteamLibrary/steamapps/common/GarrysMod/garrysmod/addons");
+    gamePathEdit_->setText(addonsPath_);
+    gameExecutable_ = QStringLiteral("D:/SteamLibrary/steamapps/common/GarrysMod/hl2.exe");
+    gameRoot_ = QStringLiteral("D:/SteamLibrary/steamapps/common/GarrysMod");
+    gameInstallStatus_->setText(QStringLiteral("Установка Garry's Mod найдена."));
+    gameStatus_->setText(QStringLiteral("Steam готов · Игра не запущена."));
+    gameLaunchButton_->setEnabled(true);
+    gameMapEdit_->setText(QStringLiteral("gm_construct"));
+    gameMapCompleter_->setModel(new QStringListModel(
+        QStringList{QStringLiteral("gm_construct"), QStringLiteral("gm_flatgrass"), QStringLiteral("gm_bigcity")},
+        gameMapCompleter_));
+
+    trackedAddons_.clear();
+    trackedAddons_.push_back(QVariantMap{
+        {QStringLiteral("id"), QStringLiteral("example-addon|main|lua/autorun")},
+        {QStringLiteral("repository"), QStringLiteral("gamooda/Example-Addon")},
+        {QStringLiteral("branch"), QStringLiteral("main")},
+        {QStringLiteral("folder"), QStringLiteral("lua/autorun")},
+        {QStringLiteral("local_path"), QStringLiteral("D:/Games/GarrysMod/garrysmod/addons/Example-Addon")},
+        {QStringLiteral("status"), QStringLiteral("Отслеживается")}
+    });
+    const QVariantMap pendingChanges{
+        {QStringLiteral("added"), QStringList{QStringLiteral("cl_notifications.lua")}},
+        {QStringLiteral("modified"), QStringList{QStringLiteral("sv_core.lua")}},
+        {QStringLiteral("removed"), QStringList{}}
+    };
+    trackedAddons_.push_back(QVariantMap{
+        {QStringLiteral("id"), QStringLiteral("server-config|main|lua/")},
+        {QStringLiteral("repository"), QStringLiteral("gamooda/Server-Config")},
+        {QStringLiteral("branch"), QStringLiteral("main")},
+        {QStringLiteral("folder"), QStringLiteral("lua")},
+        {QStringLiteral("local_path"), QStringLiteral("D:/Games/GarrysMod/garrysmod/addons/Server-Config")},
+        {QStringLiteral("pending"), QVariantMap{{QStringLiteral("changes"), pendingChanges}}}
+    });
+    refreshTrackedList();
+
+    welcomeOverlay_->hide();
+    loadingOverlay_->hide();
+    modalOverlay_->hide();
+    navigate(PageRepository);
+    syncOverlays();
+}
+#endif
 
 AppWindow::~AppWindow()
 {
