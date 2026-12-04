@@ -124,6 +124,18 @@ void appendAuthLog(const QString& message)
     AuthLog::write(message);
 }
 
+bool isAuthenticationRequiredError(const QString& error)
+{
+    const QString normalized = error.toLower();
+    return normalized.contains(QStringLiteral("not logged in"))
+        || normalized.contains(QStringLiteral("not logged into"))
+        || normalized.contains(QStringLiteral("not authenticated"))
+        || normalized.contains(QStringLiteral("authentication required"))
+        || normalized.contains(QStringLiteral("github отклонил авторизацию"))
+        || normalized.contains(QStringLiteral("не подтвердил сохранённую авторизацию"))
+        || normalized.contains(QStringLiteral("401"));
+}
+
 bool isCustomMaximized(const QWidget* window)
 {
     return window && window->property("gitUpdaterMaximized").toBool();
@@ -1061,10 +1073,10 @@ void AppWindow::buildUi()
     auto* loadingBox = new QVBoxLayout(loadingCard);
     loadingBox->setContentsMargins(28, 26, 28, 26);
     loadingBox->setSpacing(15);
-    auto* loadingTitle = makeLabel(QStringLiteral("ПОДКЛЮЧЕНИЕ GITHUB"), QStringLiteral("loadingTitle"));
-    loadingTitle->setAlignment(Qt::AlignCenter);
-    loadingTitle->setMinimumHeight(30);
-    loadingBox->addWidget(loadingTitle);
+    loadingTitle_ = makeLabel(QStringLiteral("ИНИЦИАЛИЗАЦИЯ"), QStringLiteral("loadingTitle"));
+    loadingTitle_->setAlignment(Qt::AlignCenter);
+    loadingTitle_->setMinimumHeight(30);
+    loadingBox->addWidget(loadingTitle_);
     loadingDetail_ = makeLabel(QStringLiteral("Проверяю сохранённую авторизацию..."), QStringLiteral("loadingDetail"), true);
     loadingDetail_->setAlignment(Qt::AlignCenter);
     loadingDetail_->setMinimumHeight(52);
@@ -1119,8 +1131,11 @@ void AppWindow::buildUi()
     modalOuter->addStretch(1);
     modalOverlay_->hide();
     syncOverlays();
-    welcomeOverlay_->show();
-    welcomeOverlay_->raise();
+    welcomeOverlay_->hide();
+    loadingTitle_->setText(QStringLiteral("ИНИЦИАЛИЗАЦИЯ"));
+    loadingDetail_->setText(QStringLiteral("Проверка авторизации GitHub..."));
+    loadingOverlay_->show();
+    loadingOverlay_->raise();
     QTimer::singleShot(0, this, [this]() { updateWelcomePathDisplay(); });
 }
 
@@ -1178,9 +1193,11 @@ void AppWindow::hideModal()
     modalOverlay_->hide();
 }
 
-void AppWindow::setLoading(bool visible, const QString& detail)
+void AppWindow::setLoading(bool visible, const QString& detail, const QString& title)
 {
-    if (!detail.isEmpty())
+    if (!title.isEmpty() && loadingTitle_)
+        loadingTitle_->setText(title);
+    if (!detail.isEmpty() && loadingDetail_)
         loadingDetail_->setText(detail);
     if (visible) {
         if (modalOverlay_)
@@ -1228,6 +1245,10 @@ void AppWindow::updateWelcomeFlow()
 {
     if (!welcomeOverlay_ || !welcomeStatus_ || !welcomeTitle_)
         return;
+    if (startupInitializing_) {
+        welcomeOverlay_->hide();
+        return;
+    }
 
     const bool authenticated = !token_.trimmed().isEmpty()
         && !user_.value(QStringLiteral("login")).toString().trimmed().isEmpty();
@@ -1395,13 +1416,15 @@ void AppWindow::initializeAuth()
                       .arg(cliPath.isEmpty() ? QStringLiteral("[not found]") : cliPath,
                            cliPath.isEmpty() ? QStringLiteral("false") : QStringLiteral("true")));
     if (!Backend::githubCliAvailable()) {
+        startupInitializing_ = false;
+        setLoading(false);
         setStatus(false, QStringLiteral("Не подключён"));
         welcomeStatus_->setText(QStringLiteral("GitHub CLI будет загружен автоматически после нажатия «Подключить GitHub»."));
         updateWelcomeFlow();
         return;
     }
     setStatus(false, QStringLiteral("Проверка GitHub..."));
-    setLoading(true, QStringLiteral("Проверяю сохранённую авторизацию GitHub..."));
+    setLoading(true, QStringLiteral("Проверяю сохранённую авторизацию GitHub..."), QStringLiteral("ИНИЦИАЛИЗАЦИЯ"));
     runAsync([]() {
         appendAuthLog(QStringLiteral("initializeAuth worker: requesting stored GitHub CLI token."));
         const QString token = Backend::githubToken();
@@ -1416,14 +1439,30 @@ void AppWindow::initializeAuth()
         return QVariantMap{{QStringLiteral("authenticated"), true}};
     }, [this](const QVariantMap&) {
         appendAuthLog(QStringLiteral("initializeAuth: stored session verified; loading profile."));
-        setLoading(false);
+        setLoading(true, QStringLiteral("Авторизация подтверждена. Загружаю профиль и список репозиториев..."),
+                   QStringLiteral("ИНИЦИАЛИЗАЦИЯ"));
         loadProfile();
     }, [this](const QString& error) {
         appendAuthLog(QStringLiteral("initializeAuth failed: %1").arg(error));
+        startupInitializing_ = false;
         setLoading(false);
-        setStatus(false, QStringLiteral("Не подключён"));
-        updateWelcomeFlow();
-        welcomeStatus_->setText(QStringLiteral("Требуется вход в GitHub. %1").arg(error));
+        if (isAuthenticationRequiredError(error)) {
+            setStatus(false, QStringLiteral("Не подключён"));
+            updateWelcomeFlow();
+            welcomeStatus_->setText(QStringLiteral("Требуется вход в GitHub. %1").arg(error));
+            return;
+        }
+        setStatus(false, QStringLiteral("Не удалось проверить GitHub"));
+        showModal(QStringLiteral("Не удалось проверить GitHub"),
+                  QStringLiteral("%1\n\nПроверь подключение к интернету и повтори проверку.").arg(error),
+                  {{QStringLiteral("Повторить"), [this]() {
+                        hideModal();
+                        startupInitializing_ = true;
+                        setLoading(true, QStringLiteral("Повторная проверка авторизации GitHub..."),
+                                   QStringLiteral("ИНИЦИАЛИЗАЦИЯ"));
+                        initializeAuth();
+                    }},
+                   {QStringLiteral("Закрыть приложение"), []() { QCoreApplication::quit(); }}});
     });
 }
 
@@ -1459,7 +1498,8 @@ void AppWindow::startLogin()
             return;
         githubCliPreparing_ = true;
         appendAuthLog(QStringLiteral("GitHub CLI is not installed; starting official CLI download and checksum verification."));
-        setLoading(true, QStringLiteral("Скачиваю официальный GitHub CLI и проверяю его контрольную сумму... Это требуется только один раз."));
+        setLoading(true, QStringLiteral("Скачиваю официальный GitHub CLI и проверяю его контрольную сумму... Это требуется только один раз."),
+                   QStringLiteral("ПОДГОТОВКА GITHUB CLI"));
         runAsync([]() {
             const QString path = Backend::ensureGitHubCli();
             appendAuthLog(QStringLiteral("GitHub CLI preparation completed: %1").arg(path));
@@ -1787,6 +1827,8 @@ void AppWindow::loadProfile()
         const QString login = user.value(QStringLiteral("login")).toString();
         appendAuthLog(QStringLiteral("loadProfile worker: /user completed; login=%1.")
                           .arg(login.isEmpty() ? QStringLiteral("[empty]") : login));
+        if (token.isEmpty() || login.isEmpty())
+            throw std::runtime_error("GitHub не подтвердил сохранённую авторизацию.");
         appendAuthLog(QStringLiteral("loadProfile worker: requesting repository list."));
         const QJsonArray repositories = Backend::repositories(token);
         appendAuthLog(QStringLiteral("loadProfile worker: repository request completed; count=%1.")
@@ -1811,7 +1853,11 @@ void AppWindow::loadProfile()
         populateRepositories();
         trackerTimer_.start();
         QTimer::singleShot(7000, this, &AppWindow::checkTrackedUpdates);
+        const bool wasStartupInitializing = startupInitializing_;
+        startupInitializing_ = false;
         updateWelcomeFlow();
+        if (wasStartupInitializing)
+            setLoading(false);
         if (mainStatus_)
             mainStatus_->setText(QStringLiteral("GitHub: %1 · Репозиториев: %2").arg(username).arg(repositories_.size()));
 
@@ -1829,9 +1875,36 @@ void AppWindow::loadProfile()
 
     }, [this](const QString& message) {
         appendAuthLog(QStringLiteral("loadProfile failed: %1").arg(message));
+        const bool wasStartupInitializing = startupInitializing_;
         token_.clear();
         user_ = {};
         setStatus(false, QStringLiteral("Не подключён"));
+        if (wasStartupInitializing) {
+            startupInitializing_ = false;
+            setLoading(false);
+            if (isAuthenticationRequiredError(message)) {
+                updateWelcomeFlow();
+                welcomeStatus_->setText(QStringLiteral("Требуется вход в GitHub. %1").arg(message));
+            } else {
+                setStatus(false, QStringLiteral("Не удалось загрузить данные GitHub"));
+                showModal(QStringLiteral("Не удалось завершить инициализацию"),
+                          QStringLiteral("Авторизация проверена, но данные пользователя не удалось загрузить.\n\n%1").arg(message),
+                          {{QStringLiteral("Повторить"), [this]() {
+                                hideModal();
+                                startupInitializing_ = true;
+                                setLoading(true, QStringLiteral("Повторная проверка авторизации и загрузка данных..."),
+                                           QStringLiteral("ИНИЦИАЛИЗАЦИЯ"));
+                                initializeAuth();
+                            }},
+                           {QStringLiteral("Закрыть приложение"), []() { QCoreApplication::quit(); }}});
+                if (mainStatus_)
+                    mainStatus_->setText(QStringLiteral("GitHub: %1").arg(message));
+                return;
+            }
+            if (mainStatus_)
+                mainStatus_->setText(QStringLiteral("GitHub: %1").arg(message));
+            return;
+        }
         updateWelcomeFlow();
         welcomeStatus_->setText(QStringLiteral("Не удалось загрузить профиль GitHub: %1").arg(message));
         if (mainStatus_)
