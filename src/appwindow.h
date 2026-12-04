@@ -66,7 +66,7 @@ private:
     void showNotice(const QString& title, const QString& message);
     void showConfirm(const QString& title, const QString& message, const std::function<void()>& callback, const QString& acceptText = QStringLiteral("Подтвердить"));
     void hideModal();
-    void setLoading(bool visible, const QString& detail = {});
+    void setLoading(bool visible, const QString& detail = {}, const QString& title = {});
     void syncOverlays();
     void updateWelcomePathDisplay();
     void navigate(int page);
@@ -178,6 +178,7 @@ private:
     bool tutorialSeen_ = false;
     bool initialPlacementDone_ = false;
     bool githubCliPreparing_ = false;
+    bool startupInitializing_ = true;
 
     QFrame* shell_ = nullptr;
     QFrame* titleBar_ = nullptr;
@@ -209,6 +210,7 @@ private:
     QPushButton* welcomeLoginButton_ = nullptr;
     QFrame* loadingOverlay_ = nullptr;
     QFrame* modalOverlay_ = nullptr;
+    QLabel* loadingTitle_ = nullptr;
     QLabel* loadingDetail_ = nullptr;
     QProgressBar* loadingBar_ = nullptr;
     QLabel* modalTitle_ = nullptr;
