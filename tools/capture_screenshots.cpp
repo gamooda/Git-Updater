@@ -89,7 +89,7 @@ int main(int argc, char* argv[])
     application.setStyleSheet(QString::fromUtf8(style.readAll()));
 
     const QString assetsDir = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::current().filePath(QStringLiteral("assets"));
-    const QString framesDir = argc > 2 ? QString::fromLocal8Bit(argv[2]) : QDir::temp().filePath(QStringLiteral("Git-Updater-demo-frames"));
+    const QString framesDir = argc > 2 ? QString::fromLocal8Bit(argv[2]) : QDir(QDir::tempPath()).filePath(QStringLiteral("Git-Updater-demo-frames"));
     if (!QDir().mkpath(assetsDir) || !QDir().mkpath(framesDir)) {
         std::cerr << "Could not create screenshot output directories." << std::endl;
         return 3;
