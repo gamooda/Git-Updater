@@ -53,10 +53,10 @@ if(BUILD_SCREENSHOT_CAPTURE)
         src/iconfactory.cpp src/iconfactory.h
         resources/resources.qrc
     )
-    target_include_directories(Git-Updater-Screenshot-Capture PRIVATE \${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_include_directories(Git-Updater-Screenshot-Capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_definitions(Git-Updater-Screenshot-Capture PRIVATE
         GIT_UPDATER_SCREENSHOT_MODE=1
-        APP_VERSION="\${PROJECT_VERSION}"
+        APP_VERSION="${PROJECT_VERSION}"
         APP_REPOSITORY="gamooda/Git-Updater"
     )
     target_link_libraries(Git-Updater-Screenshot-Capture PRIVATE
