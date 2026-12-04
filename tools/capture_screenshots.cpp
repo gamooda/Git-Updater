@@ -6,6 +6,9 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFont>
+#include <QFontDatabase>
+#include <QFontMetrics>
+#include <QFileInfo>
 #include <QImage>
 #include <QIcon>
 #include <QPainter>
@@ -76,17 +79,48 @@ int main(int argc, char* argv[])
     QCoreApplication::setApplicationName(QStringLiteral("Git-Updater-Screenshot-Capture"));
     QCoreApplication::setApplicationVersion(QStringLiteral(APP_VERSION));
 
-    QFont font(QStringLiteral("Segoe UI"));
+    QString uiFontFamily;
+    const QStringList fontPaths{
+        QStringLiteral("C:/Windows/Fonts/segoeui.ttf"),
+        QStringLiteral("C:/Windows/Fonts/arial.ttf"),
+        QStringLiteral("C:/Windows/Fonts/tahoma.ttf")
+    };
+    for (const QString& path : fontPaths) {
+        if (!QFileInfo::exists(path))
+            continue;
+        const int fontId = QFontDatabase::addApplicationFont(path);
+        if (fontId < 0)
+            continue;
+        const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
+        for (const QString& family : families) {
+            if (QFontMetrics(QFont(family)).inFont(QChar(0x0416))) {
+                uiFontFamily = family;
+                break;
+            }
+        }
+        if (!uiFontFamily.isEmpty())
+            break;
+    }
+    if (uiFontFamily.isEmpty()) {
+        std::cerr << "No installed font with Cyrillic glyphs was found." << std::endl;
+        return 2;
+    }
+
+    QFont font(uiFontFamily);
     font.setHintingPreference(QFont::PreferFullHinting);
+    font.setStyleStrategy(QFont::PreferAntialias);
     application.setFont(font);
     application.setWindowIcon(QIcon(QStringLiteral(":/app.svg")));
 
     QFile style(QStringLiteral(":/style.qss"));
     if (!style.open(QIODevice::ReadOnly)) {
         std::cerr << "Could not load the application stylesheet." << std::endl;
-        return 2;
+        return 3;
     }
-    application.setStyleSheet(QString::fromUtf8(style.readAll()));
+    QString styleSheet = QString::fromUtf8(style.readAll());
+    styleSheet.replace(QStringLiteral("Segoe UI"), uiFontFamily);
+    styleSheet.replace(QStringLiteral("Consolas"), uiFontFamily);
+    application.setStyleSheet(styleSheet);
 
     const QString assetsDir = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::current().filePath(QStringLiteral("assets"));
     const QString framesDir = argc > 2 ? QString::fromLocal8Bit(argv[2]) : QDir(QDir::tempPath()).filePath(QStringLiteral("Git-Updater-demo-frames"));
