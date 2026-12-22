@@ -27,6 +27,7 @@ QByteArray downloadFile(const QString& token, const QString& repository, const Q
 QByteArray downloadAvatar(const QString& url);
 
 bool isSafeRelativePath(const QString& path);
+bool isPathInsideDirectory(const QString& root, const QString& path);
 QMap<QString, QString> buildDownloadMapping(const QStringList& filePaths, const QSet<QString>& selectedFolders = {});
 QVariantMap downloadFiles(const QString& token,
                           const QString& repository,

@@ -198,13 +198,35 @@ QString runCli(const QStringList& arguments, int timeoutMs = 15000, const QByteA
     return QString::fromUtf8(standardOutput).trimmed();
 }
 
+QString normalizedFilesystemPath(const QString& path)
+{
+    if (path.isEmpty())
+        return {};
+    return QDir::fromNativeSeparators(QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
+}
+
 bool pathInside(const QString& root, const QString& path)
 {
+    const QString normalizedRoot = normalizedFilesystemPath(root);
+    const QString normalizedPath = normalizedFilesystemPath(path);
+    if (normalizedRoot.isEmpty() || normalizedPath.isEmpty())
+        return false;
+    if (normalizedPath.compare(normalizedRoot,
 #ifdef Q_OS_WIN
-    return path.compare(root, Qt::CaseInsensitive) == 0
-        || path.startsWith(root.endsWith(QDir::separator()) ? root : root + QDir::separator(), Qt::CaseInsensitive);
+                               Qt::CaseInsensitive
 #else
-    return path == root || path.startsWith(root.endsWith(QDir::separator()) ? root : root + QDir::separator());
+                               Qt::CaseSensitive
+#endif
+                               ) == 0)
+        return true;
+
+    const QString prefix = normalizedRoot.endsWith(QLatin1Char('/'))
+        ? normalizedRoot
+        : normalizedRoot + QLatin1Char('/');
+#ifdef Q_OS_WIN
+    return normalizedPath.startsWith(prefix, Qt::CaseInsensitive);
+#else
+    return normalizedPath.startsWith(prefix, Qt::CaseSensitive);
 #endif
 }
 
@@ -379,6 +401,11 @@ QByteArray downloadReleaseAsset(const QString& url, const QByteArray& accept, qi
     return bytes;
 }
 
+}
+
+bool isPathInsideDirectory(const QString& root, const QString& path)
+{
+    return pathInside(root, path);
 }
 
 QString appVersion()
@@ -830,8 +857,9 @@ QVariantMap downloadFiles(const QString& token,
         return {{QStringLiteral("completed"), 0}, {QStringLiteral("total"), 0}, {QStringLiteral("failures"), QStringList{}}};
 
     QDir().mkpath(destination);
-    const QString root = QFileInfo(destination).canonicalFilePath();
-    if (root.isEmpty() || !QFileInfo(root).isDir())
+    const QString canonicalRoot = QFileInfo(destination).canonicalFilePath();
+    const QString root = normalizedFilesystemPath(canonicalRoot);
+    if (canonicalRoot.isEmpty() || root.isEmpty() || !QFileInfo(root).isDir())
         throw std::runtime_error("Папка для загрузки недоступна.");
 
     QSet<QString> distinctTargets;
@@ -859,8 +887,7 @@ QVariantMap downloadFiles(const QString& token,
             continue;
         }
 
-        QString target = QDir(root).filePath(relativeTarget);
-        target = QDir::cleanPath(target);
+        const QString target = normalizedFilesystemPath(QDir(root).filePath(relativeTarget));
         if (!pathInside(root, target)) {
             failures.push_back(sourcePath + QStringLiteral(": путь выходит за пределы папки загрузки"));
             if (progress)
@@ -876,15 +903,16 @@ QVariantMap downloadFiles(const QString& token,
             continue;
         }
 
-        const QString parentDirectory = targetInfo.absolutePath();
+        const QString parentDirectory = normalizedFilesystemPath(targetInfo.absolutePath());
         if (!QDir().mkpath(parentDirectory)) {
             failures.push_back(sourcePath + QStringLiteral(": не удалось создать папку назначения"));
             if (progress)
                 progress(index, total, sourcePath);
             continue;
         }
-        const QString canonicalParent = QFileInfo(parentDirectory).canonicalFilePath();
-        if (canonicalParent.isEmpty() || !pathInside(root, canonicalParent)) {
+        const QString canonicalParentPath = QFileInfo(parentDirectory).canonicalFilePath();
+        const QString canonicalParent = normalizedFilesystemPath(canonicalParentPath);
+        if (canonicalParentPath.isEmpty() || canonicalParent.isEmpty() || !pathInside(root, canonicalParent)) {
             failures.push_back(sourcePath + QStringLiteral(": путь назначения выходит за пределы папки загрузки"));
             if (progress)
                 progress(index, total, sourcePath);
@@ -1031,21 +1059,26 @@ QVariantMap compareSnapshots(const QMap<QString, QString>& previous, const QMap<
 QMap<QString, QString> trackedRemotePaths(const QString& folderPath, const QStringList& relativePaths)
 {
     QString folder = folderPath;
-    while (folder.startsWith(QLatin1Char('/')))
-        folder.remove(0, 1);
+    folder.replace(QLatin1Char('\\'), QLatin1Char('/'));
     while (folder.endsWith(QLatin1Char('/')))
         folder.chop(1);
     if (!isSafeRelativePath(folder))
         throw std::runtime_error("Некорректный путь отслеживаемой папки.");
 
+    const QString prefix = folder + QLatin1Char('/');
     QMap<QString, QString> result;
     QStringList sorted = relativePaths;
     sorted.removeDuplicates();
     std::sort(sorted.begin(), sorted.end());
-    for (const QString& relative : sorted) {
+    for (QString relative : sorted) {
+        relative.replace(QLatin1Char('\\'), QLatin1Char('/'));
         if (!isSafeRelativePath(relative))
             throw std::runtime_error("Некорректный путь в отслеживаемом аддоне.");
-        result.insert(folder + QLatin1Char('/') + relative, relative);
+        if (relative.startsWith(prefix))
+            relative = relative.mid(prefix.size());
+        if (!isSafeRelativePath(relative))
+            throw std::runtime_error("Некорректный путь в отслеживаемом аддоне.");
+        result.insert(prefix + relative, relative);
     }
     return result;
 }

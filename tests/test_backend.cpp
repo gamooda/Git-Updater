@@ -38,6 +38,23 @@ private slots:
         QVERIFY(!Backend::isSafeRelativePath(QStringLiteral("lua//weapon.lua")));
     }
 
+    void downloadPathContainmentNormalizesSeparators()
+    {
+        QTemporaryDir temporaryDirectory;
+        QVERIFY(temporaryDirectory.isValid());
+
+        const QString root = QDir(temporaryDirectory.path()).absolutePath();
+        const QString inside = QDir(root).filePath(QStringLiteral("garland_swep/lua/entities/init.lua"));
+        const QString nativeInside = QDir::toNativeSeparators(inside);
+        const QString outside = QDir(root).filePath(QStringLiteral("../outside/addon.json"));
+        const QString sibling = root + QStringLiteral("_outside/addon.json");
+
+        QVERIFY(Backend::isPathInsideDirectory(root, inside));
+        QVERIFY(Backend::isPathInsideDirectory(root, nativeInside));
+        QVERIFY(!Backend::isPathInsideDirectory(root, outside));
+        QVERIFY(!Backend::isPathInsideDirectory(root, sibling));
+    }
+
     void oneFileDownloadMapping()
     {
         const auto mapping = Backend::buildDownloadMapping({QStringLiteral("addons/ash/lua/weapon.lua")});
@@ -118,10 +135,31 @@ private slots:
         QVERIFY(diff.value(QStringLiteral("removed")).toList().isEmpty());
     }
 
+    void trackedRemotePathsStripFolderPrefix()
+    {
+        const auto mapping = Backend::trackedRemotePaths(
+            QStringLiteral("garland_swep"),
+            {
+                QStringLiteral("addon.json"),
+                QStringLiteral("lua/entities/init.lua"),
+                QStringLiteral("garland_swep/addon.json"),
+                QStringLiteral("garland_swep/lua/entities/init.lua")
+            }
+        );
+
+        QCOMPARE(mapping.size(), 2);
+        QCOMPARE(mapping.value(QStringLiteral("garland_swep/addon.json")), QStringLiteral("addon.json"));
+        QCOMPARE(mapping.value(QStringLiteral("garland_swep/lua/entities/init.lua")), QStringLiteral("lua/entities/init.lua"));
+    }
+
     void trackedRemotePathsRejectTraversal()
     {
         QVERIFY_EXCEPTION_THROWN(
             Backend::trackedRemotePaths(QStringLiteral("addons/ash"), {QStringLiteral("../outside.lua")}),
+            std::runtime_error
+        );
+        QVERIFY_EXCEPTION_THROWN(
+            Backend::trackedRemotePaths(QStringLiteral("/addons/ash"), {QStringLiteral("file.lua")}),
             std::runtime_error
         );
     }
